@@ -242,7 +242,7 @@ export type CommunicationEvent = {
   observationId: string | null;
 };
 
-const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
 export async function getScenario(signal: AbortSignal): Promise<ScenarioSnapshot> {
   return requestScenario("GET", "/api/scenario", signal);
@@ -324,7 +324,7 @@ export async function getConjunctionConfig(signal: AbortSignal): Promise<Conjunc
 }
 
 export async function acknowledgeConjunction(eventId: string, signal: AbortSignal): Promise<ConjunctionDetail> {
-  const response = await fetch(`${apiBase}/api/conjunctions/${encodeURIComponent(eventId)}/ack`, {
+  const response = await fetch(`/api/control/conjunctions/${encodeURIComponent(eventId)}/ack`, {
     method: "POST", cache: "no-store", signal,
   });
   if (!response.ok) throw new Error(`Conjunction acknowledgement returned ${response.status}`);
@@ -339,7 +339,8 @@ async function requestScenario(
   signal: AbortSignal,
   payload?: Record<string, string>,
 ) {
-  const response = await fetch(`${apiBase}${path}`, {
+  const url = method === "GET" ? `${apiBase}${path}` : `/api/control${path.replace(/^\/api/, "")}`;
+  const response = await fetch(url, {
     method,
     cache: "no-store",
     signal,

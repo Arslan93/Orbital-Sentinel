@@ -156,7 +156,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The API and interactive docs are at [http://localhost:8000/api/scenario](http://localhost:8000/api/scenario) and [http://localhost:8000/docs](http://localhost:8000/docs). To use a different backend port, set `NEXT_PUBLIC_API_URL` before starting the frontend, for example `NEXT_PUBLIC_API_URL=http://localhost:8001 npm run dev`.
+Open [http://localhost:3000](http://localhost:3000). The API and interactive docs are at [http://localhost:8000/api/scenario](http://localhost:8000/api/scenario) and [http://localhost:8000/docs](http://localhost:8000/docs). Set the same `DEMO_CONTROL_TOKEN` in both process environments, then enter it in the dashboard's **Operator token** field to unlock controls. For a different backend port, set `NEXT_PUBLIC_API_BASE_URL` for browser reads and `API_INTERNAL_URL` for the Next.js control proxy before starting the frontend.
 
 ## Checks
 
@@ -175,7 +175,9 @@ Pause, Resume, Restart and Exit operate on the same scenario APIs; Exit pauses a
 
 ## Configuration and deployment
 
-Copy `.env.example` to `.env` for Docker Compose. The API reads `SCENARIO_SEED` (default `2402`), `SCENARIO_OBJECT_COUNT` (`10` or `50`), `SCENARIO_TIME_SCALE` (default `30` simulated seconds per wall second), `CORS_ORIGINS` (comma-separated explicit frontend origins), `EVALUATION_MODE` (`true` or `false`) and `LOG_LEVEL`. `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_EVALUATION_MODE` are **frontend build-time** variables. Set the first to the public HTTPS API origin before building a separately hosted frontend. Set both evaluation switches to `false` for a public demo that must not expose simulator truth. The API rejects direct evaluation routes and opt-in evaluation exports with structured `403` errors when disabled. All API errors use an `error` object with a code and message; request validation also includes field paths. The browser-facing API URL and CORS origins must match the deployed hosts exactly.
+Copy `.env.example` to `.env` for Docker Compose and replace the token placeholder with a new random value, for example `python3 -c 'import secrets; print(secrets.token_hex(32))'`. Keep `.env` out of Git. Give the **same** `DEMO_CONTROL_TOKEN` to the API and Next.js **runtime** as server-only secrets. The browser asks the presenter to enter the token once over HTTPS; Next.js sets a four-hour HttpOnly, SameSite=Strict cookie and forwards only allowlisted writes with a bearer token. The token is never a `NEXT_PUBLIC_*` variable or Docker build argument. Direct API writes without the bearer token return structured `401`; an unconfigured API rejects all writes with `503`. This protects the actual routes `/api/scenario/{start,pause,reset}`, `/api/link/control`, `/api/link/config`, `/api/conjunctions/config` and `/api/conjunctions/{event_id}/ack`. There are no standalone `/api/link/state`, `/api/link/configure` or `/api/presenter/*` routes.
+
+The API reads `SCENARIO_SEED` (default `2402`), `SCENARIO_OBJECT_COUNT` (`10` or `50`), `SCENARIO_TIME_SCALE` (default `30`), `CORS_ORIGINS` (explicit frontend origins), `ENABLE_EVALUATION_MODE` (`false` publicly), `API_REPLICA_COUNT=1`, `LOG_LEVEL=INFO` and `DEMO_CONTROL_TOKEN`. The legacy `EVALUATION_MODE` name remains supported when the new name is absent. `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_EVALUATION_MODE` are **frontend build-time** variables; use the public HTTPS API origin and `false`. `API_INTERNAL_URL` and `DEMO_CONTROL_TOKEN` are **Next.js runtime** variables; the internal URL must reach the API from the Next.js host. Set CORS to the exact public frontend origin. The API rejects evaluation routes and opt-in exports with `403` when disabled. Scenario state is in memory: set the deployment platform to exactly **one API replica**; `API_REPLICA_COUNT=1` validates intent but does not itself configure a platform's replica count.
 
 ```bash
 ./scripts/dev.sh
@@ -198,8 +200,8 @@ No external telemetry, database or map service is required at runtime. Earth tex
 
 | Check | Reproduction | Result |
 | --- | --- | --- |
-| Backend | `.venv/bin/python -m pytest -q services/api/tests` | 48 passed, 0 pytest warnings |
-| Frontend | `cd apps/web && npm run typecheck && npm run build` | Both passed; 4 static routes generated |
+| Backend | `.venv/bin/python -m pytest -q services/api/tests` | 52 passed, 0 pytest warnings after release hardening |
+| Frontend | `cd apps/web && npm run typecheck && npm run build` | Both passed; static dashboard and icons plus two server control routes |
 | CI-equivalent local | `API_URL=http://127.0.0.1:8010 ./scripts/verify.sh` | Passed; 20 standard snapshot requests: mean 3.78 ms, p50 3.29 ms, p95 4.66 ms, max 13.68 ms |
 | Standard globe | Chrome desktop and 390 px mobile, 10 objects | All 10 listed and rendered; about 100 FPS on the QA machine; no horizontal overflow |
 | Stress snapshot | 50-object API, 30 requests | Mean 7.10 ms, p50 4.57 ms, p95 5.03 ms, max 79.63 ms |
@@ -208,11 +210,27 @@ No external telemetry, database or map service is required at runtime. Earth tex
 | Presenter | Run demo, then Restart twice | 3/3 reached Critical, UP link and evidence hold at 00:09:30 UTC |
 | Reconnection | Stop and restart local API container | Last valid ten-object Critical view held; fresh API snapshot and evidence automatically restored |
 | Keyboard and print | Tab/Enter skip navigation; Chrome A4 print preview | Skip link focused the controls; report preview had 2 readable pages |
-| Docker | `docker compose up --build` | API healthy, web serving HTTP 200, evaluation endpoint HTTP 403 in public-demo configuration |
+| Docker | `docker-compose up --build -d` with a local test token on ports 8020/3020 | API healthy; both icons HTTP 200 on both hosts; evaluation HTTP 403; unauthenticated controls HTTP 401; authenticated proxy Reset and link changes HTTP 200 |
 
-Measured on the local Chrome/Colima QA machine on 21 December 2026. Browser FPS and HTTP latency depend on hardware, concurrent work and polling cadence; they are observations, not service-level guarantees. In the third presenter replay, observation-to-ground age mean/p50/p95 was **1030.84/254.04/3254.51 ms**; transport p50/p95 was **0.00/999.55 ms**; recovery age p50/p95 was **2253.91/4254.52 ms**. The outage lasted **2.99 wall seconds**, recovery took **3.99 wall seconds**, and peak queue depth was **37**. A 0 ms transport median reflects the normal preset's configured zero-latency baseline; observation age and outage duration are reported separately so it cannot be mistaken for end-to-end communication time.
+Measured on the local Chrome/Colima QA machine on 21 December 2026. Browser FPS and HTTP latency depend on hardware, concurrent work and polling cadence; they are observations, not service-level guarantees. In the earlier third presenter replay, observation-to-ground age mean/p50/p95 was **1030.84/254.04/3254.51 ms**; transport p50/p95 was **0.00/999.55 ms**; recovery age p50/p95 was **2253.91/4254.52 ms**. The outage lasted **2.99 wall seconds**, recovery took **3.99 wall seconds**, and peak queue depth was **37**. In the release-hardening local replay, recovery took **3.00 wall seconds** with peak queue **34**. A 0 ms transport median reflects the normal preset's configured zero-latency baseline; observation age and outage duration are reported separately so it cannot be mistaken for end-to-end communication time. The local Docker build reports a `buildx` plugin fallback warning and pip's root-user warning; both images build and start successfully.
 
-The orbital motion, optical response and risk labels are **synthetic demonstrations**, not operational navigation or collision probabilities. No maneuver execution exists. Browser polling rather than WebSockets means link-phase wall timing and alert presentation can vary by one poll. Raw observations and all scenario state are volatile. The 50-object preset raises CPU and WebGL load; benchmark it on the intended presentation device. SQLite/PostgreSQL persistence, multi-replica coordination, authentication and operational alerting remain future work.
+The orbital motion, optical response and risk labels are **synthetic demonstrations**, not operational navigation or collision probabilities. No maneuver execution exists. Browser polling rather than WebSockets means link-phase wall timing and alert presentation can vary by one poll. Raw observations and all scenario state are volatile. The 50-object preset raises CPU and WebGL load; benchmark it on the intended presentation device. SQLite/PostgreSQL persistence, multi-replica coordination and operational alerting remain future work. Bearer-token access is suitable for a controlled hackathon demo, not a full multiuser identity system.
+
+## Public release gate
+
+Deploy the separate Next.js and FastAPI hosts under the owner's personal accounts. Verify `/healthz` and `/readyz`; frontend load and ten objects; unauthorized API and proxy controls return `401`; operator login and Run Demo reach Critical; outage recovers to UP; Mission Evidence, JSON/CSV downloads and A4 report print work; `/api/evaluation` returns `403`; Reset reproduces the same seed. Repeat on desktop and mobile, check `/favicon.ico` and `/icon.svg` return `200` on **both** hosts, then record the public URL and final screenshots/video. Only after this public smoke test create and push the annotated `v0.1.0` tag and publish the GitHub release. The release should include the project summary, [architecture image](docs/architecture.svg), desktop/mobile screenshots, demo video, public URL, setup steps, evidence table and simulation disclaimer.
+
+### Five-minute presentation
+
+| Time | Scene | Evidence to show |
+| --- | --- | --- |
+| 0:00–0:30 | Problem | “Space-debris observations are noisy, delayed and sometimes completely unavailable.” |
+| 0:30–1:10 | Normal tracking | Ten objects, noisy measurements, filtered tracks and uncertainty. |
+| 1:10–2:00 | Communication failure | Outage, frozen ground data, growing queue and uncertainty. |
+| 2:00–2:40 | Recovery | Approximately 40 buffered observations draining; tracks correct and uncertainty falls. |
+| 2:40–3:40 | Conjunction warning | Medium → High → Critical; pair focus, TCA, 1 km true miss and risk evidence. |
+| 3:40–4:25 | Technical proof | Reference evaluation: 14.18 km raw RMSE, 6.45 km filtered RMSE, 54.49% improvement, 540 s detection lead, 0.49–1.16 m size interval covering hidden 0.8 m. Local release replay queue recovery was 3.00 s; recheck live figures before speaking. |
+| 4:25–5:00 | Report and conclusion | Open the incident report. “OrbitGuard does not pretend uncertainty disappears. It tracks uncertainty, survives communication failure and explains why an encounter deserves attention.” |
 
 ## Licence
 

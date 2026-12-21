@@ -10,6 +10,7 @@ from app.simulation import ScenarioEngine
 
 def test_scenario_api_schema_and_legacy_observation_contract() -> None:
     with TestClient(app) as client:
+        client.headers.update({"Authorization": "Bearer test-only-control-token-for-tests-123456"})
         response = client.get("/api/scenario")
         assert response.status_code == 200
         snapshot = ScenarioSnapshot.model_validate(response.json())
@@ -66,6 +67,7 @@ def test_link_status_events_config_and_ground_only_api_during_outage() -> None:
 
     wall = FakeMonotonic()
     with TestClient(app) as client:
+        client.headers.update({"Authorization": "Bearer test-only-control-token-for-tests-123456"})
         app.state.pipeline = MissionPipeline(ScenarioEngine(monotonic_source=wall), wall)
         initial = ScenarioSnapshot.model_validate(client.get("/api/scenario").json())
         assert initial.link.delivered == 10
@@ -103,6 +105,7 @@ def test_link_status_events_config_and_ground_only_api_during_outage() -> None:
 
 def test_track_and_evaluation_api_schema_and_truth_boundary() -> None:
     with TestClient(app) as client:
+        client.headers.update({"Authorization": "Bearer test-only-control-token-for-tests-123456"})
         scenario_response = client.get("/api/scenario")
         scenario = ScenarioSnapshot.model_validate(scenario_response.json())
         assert len(scenario.tracks) == 10

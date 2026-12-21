@@ -87,7 +87,7 @@ def incident_html(report: IncidentEvidence) -> str:
             f"{value(match.miss_distance_error_km if match else None)} km; true detection lead: "
             f"{value(match.truth_detection_lead_time_sim_s if match else None)} s.</p></section>"
         )
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Incident {value(event.event_id)}</title>
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="/icon.svg" type="image/svg+xml"><title>Incident {value(event.event_id)}</title>
 <style>body{{font:12px system-ui,sans-serif;color:#142330;max-width:850px;margin:25px auto;padding:0 18px}}
 h1{{font-size:22px;margin:0 0 8px}}h2{{font-size:15px;margin:15px 0 8px;border-bottom:1px solid #a8b7c4;padding-bottom:4px}}
 p{{margin:5px 0;line-height:1.3}}.meta{{color:#526b78}}table{{width:100%;border-collapse:collapse;font-size:11px}}th,td{{padding:5px;border:1px solid #cad5de;text-align:left;vertical-align:top}}

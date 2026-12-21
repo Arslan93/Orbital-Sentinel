@@ -5,11 +5,13 @@ services:
       - "${API_PORT:-8000}:8000"
     environment:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
-      EVALUATION_MODE: ${EVALUATION_MODE:-true}
+      ENABLE_EVALUATION_MODE: ${ENABLE_EVALUATION_MODE:-false}
+      API_REPLICA_COUNT: 1
+      DEMO_CONTROL_TOKEN: ${DEMO_CONTROL_TOKEN:?Set DEMO_CONTROL_TOKEN in .env}
       SCENARIO_SEED: ${SCENARIO_SEED:-2402}
       SCENARIO_TIME_SCALE: ${SCENARIO_TIME_SCALE:-30}
       SCENARIO_OBJECT_COUNT: ${SCENARIO_OBJECT_COUNT:-10}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=4)"]
       interval: 10s
@@ -19,8 +21,11 @@ services:
     build:
       context: ./apps/web
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
-        NEXT_PUBLIC_EVALUATION_MODE: ${NEXT_PUBLIC_EVALUATION_MODE:-true}
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+        NEXT_PUBLIC_EVALUATION_MODE: ${NEXT_PUBLIC_EVALUATION_MODE:-false}
+    environment:
+      API_INTERNAL_URL: http://api:8000
+      DEMO_CONTROL_TOKEN: ${DEMO_CONTROL_TOKEN:?Set DEMO_CONTROL_TOKEN in .env}
     ports:
       - "${WEB_PORT:-3000}:3000"
     depends_on:

@@ -154,6 +154,7 @@ def test_communication_distribution_queue_recovery_and_tracking_summary() -> Non
 def test_api_exports_and_default_report_exclude_truth() -> None:
     wall = FakeMonotonic()
     with TestClient(app) as client:
+        client.headers.update({"Authorization": "Bearer test-only-control-token-for-tests-123456"})
         app.state.pipeline = MissionPipeline(ScenarioEngine(monotonic_source=wall), wall)
         wall.advance(2)
         snapshot = client.get("/api/scenario").json()

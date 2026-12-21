@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" role="img" aria-labelledby="title desc">
+  <title id="title">Orbital Sentinel architecture</title>
+  <desc id="desc">Private seeded simulator sends noisy observations through onboard queue, link emulator and ground ingestion to Kalman tracking, conjunction prediction, size estimation and public API. A separate evaluator reads private truth. Browser writes pass through a Next.js authenticated control proxy.</desc>
+  <rect width="1200" height="520" rx="22" fill="#071520"/>
+  <text x="55" y="62" fill="#e4f7ff" font-family="Arial,sans-serif" font-size="30" font-weight="700">ORBITAL SENTINEL · SYSTEM ARCHITECTURE</text>
+  <text x="55" y="91" fill="#8eb4c5" font-family="Arial,sans-serif" font-size="15">Seeded synthetic demo · ground-only public data · operator-controlled mutations</text>
+  <g font-family="Arial,sans-serif" text-anchor="middle" font-size="18" font-weight="700">
+    <rect x="55" y="152" width="175" height="92" rx="10" fill="#14354a" stroke="#3ac9d4"/>
+    <text x="143" y="190" fill="#e5fbff">SIMULATOR</text><text x="143" y="216" fill="#9bd8e0" font-size="13">private truth + noise</text>
+    <rect x="280" y="152" width="175" height="92" rx="10" fill="#14354a" stroke="#3ac9d4"/>
+    <text x="368" y="190" fill="#e5fbff">ONBOARD QUEUE</text><text x="368" y="216" fill="#9bd8e0" font-size="13">sequence + buffer</text>
+    <rect x="505" y="152" width="175" height="92" rx="10" fill="#14354a" stroke="#3ac9d4"/>
+    <text x="593" y="190" fill="#e5fbff">LINK EMULATOR</text><text x="593" y="216" fill="#9bd8e0" font-size="13">delay · loss · outage</text>
+    <rect x="730" y="152" width="175" height="92" rx="10" fill="#14354a" stroke="#3ac9d4"/>
+    <text x="818" y="190" fill="#e5fbff">GROUND INGEST</text><text x="818" y="216" fill="#9bd8e0" font-size="13">validate · dedupe</text>
+    <rect x="955" y="152" width="190" height="92" rx="10" fill="#14354a" stroke="#3ac9d4"/>
+    <text x="1050" y="190" fill="#e5fbff">GROUND SERVICES</text><text x="1050" y="216" fill="#9bd8e0" font-size="13">track · risk · size</text>
+  </g>
+  <g stroke="#58dbe2" stroke-width="3" fill="none" marker-end="url(#arrow)"><path d="M232 198H274"/><path d="M457 198H499"/><path d="M682 198H724"/><path d="M907 198H949"/></g>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#58dbe2"/></marker></defs>
+  <g font-family="Arial,sans-serif" text-anchor="middle" font-size="17" font-weight="700">
+    <rect x="60" y="337" width="250" height="94" rx="10" fill="#30251b" stroke="#eab66b"/>
+    <text x="185" y="375" fill="#fff1d4">SEPARATE EVALUATOR</text><text x="185" y="401" fill="#eccba0" font-size="13">truth only when enabled</text>
+    <rect x="475" y="337" width="250" height="94" rx="10" fill="#13334a" stroke="#68a9db"/>
+    <text x="600" y="375" fill="#e5f5ff">FASTAPI · READ API</text><text x="600" y="401" fill="#9bbfd9" font-size="13">snapshots · evidence · reports</text>
+    <rect x="885" y="337" width="250" height="94" rx="10" fill="#173b32" stroke="#82d3a3"/>
+    <text x="1010" y="375" fill="#e6fff0">NEXT.JS DASHBOARD</text><text x="1010" y="401" fill="#a9e3bb" font-size="13">server-side control proxy</text>
+  </g>
+  <g stroke-width="2" fill="none" marker-end="url(#arrow)"><path d="M143 247V332" stroke="#eab66b"/><path d="M1050 247V303H600V332" stroke="#58dbe2"/><path d="M727 384H877" stroke="#58dbe2"/></g>
+  <text x="600" y="480" fill="#a9c7d3" text-anchor="middle" font-family="Arial,sans-serif" font-size="14">Browser writes: HttpOnly operator session → allowlisted proxy → bearer-authenticated FastAPI</text>
+</svg>

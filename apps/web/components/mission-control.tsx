@@ -88,6 +88,10 @@ export function MissionControl() {
   const [muted, setMuted] = useState(true);
   const [criticalPulse, setCriticalPulse] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [operatorAuthorized, setOperatorAuthorized] = useState(false);
+  const [operatorToken, setOperatorToken] = useState("");
+  const [operatorError, setOperatorError] = useState<string | null>(null);
+  const [operatorBusy, setOperatorBusy] = useState(false);
   const [events, setEvents] = useState<CommunicationEvent[]>([]);
   const [evaluationEnabled, setEvaluationEnabled] = useState(false);
   const [evaluation, setEvaluation] = useState<EvaluationSnapshot | null>(null);
@@ -103,6 +107,38 @@ export function MissionControl() {
   const presenterTransitioning = useRef(false);
   const criticalSeen = useRef(false);
   const audioContext = useRef<AudioContext | null>(null);
+
+  useEffect(() => {
+    void fetch("/api/control/session", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((data: { authenticated?: boolean }) => setOperatorAuthorized(data.authenticated === true))
+      .catch(() => setOperatorAuthorized(false));
+  }, []);
+
+  async function unlockControls(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setOperatorBusy(true);
+    setOperatorError(null);
+    try {
+      const response = await fetch("/api/control/session", {
+        method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: operatorToken }),
+      });
+      if (!response.ok) throw new Error(response.status === 401 ? "Invalid operator token" : `Operator access returned ${response.status}`);
+      setOperatorAuthorized(true);
+      setOperatorToken("");
+    } catch (error) {
+      setOperatorError(error instanceof Error ? error.message : "Operator access unavailable");
+    } finally {
+      setOperatorBusy(false);
+    }
+  }
+
+  async function lockControls() {
+    await fetch("/api/control/session", { method: "DELETE", cache: "no-store" });
+    setOperatorAuthorized(false);
+    setPresenter({ active: false, paused: false, phase: 0 });
+  }
 
   useEffect(() => {
     let mounted = true;
@@ -216,8 +252,13 @@ export function MissionControl() {
       return true;
     } catch (error) {
       if (!controller.signal.aborted) {
-        setConnected(false);
-        setConnectionState(hasSnapshot.current ? "disconnected" : "error");
+        if (error instanceof Error && error.message.includes("401")) {
+          setOperatorAuthorized(false);
+          setOperatorError("Operator session expired. Unlock controls again.");
+        } else {
+          setConnected(false);
+          setConnectionState(hasSnapshot.current ? "disconnected" : "error");
+        }
         setErrorMessage(error instanceof Error ? error.message : "Control request failed");
       }
       return false;
@@ -409,17 +450,23 @@ export function MissionControl() {
           <div><span className="strip-label">SPEED</span><strong>{snapshot ? `${snapshot.clock.speed}×` : "—"}</strong></div>
         </div>
         <div className="scenario-controls">
-          <button type="button" onClick={() => void runControl("start")} disabled={!snapshot || running || busy !== null || presenter.active}>Start</button>
-          <button type="button" onClick={() => void runControl("pause")} disabled={!snapshot || !running || busy !== null || presenter.active}>Pause</button>
-          <button type="button" onClick={() => void runControl("reset")} disabled={!snapshot || busy !== null || presenter.active}>Reset</button>
+          <button type="button" onClick={() => void runControl("start")} disabled={!operatorAuthorized || !snapshot || running || busy !== null || presenter.active}>Start</button>
+          <button type="button" onClick={() => void runControl("pause")} disabled={!operatorAuthorized || !snapshot || !running || busy !== null || presenter.active}>Pause</button>
+          <button type="button" onClick={() => void runControl("reset")} disabled={!operatorAuthorized || !snapshot || busy !== null || presenter.active}>Reset</button>
         </div>
       </section>
 
       <section className="presenter-panel" aria-label="Presenter mode">
         <div className="presenter-heading"><span>PRESENTER MODE</span><strong aria-live="polite">{presenter.active ? presenterPhases[presenter.phase].name : "READY"}</strong></div>
         {cuesEnabled ? <p className="presenter-cue">{presenter.active ? presenterPhases[presenter.phase].cue : "One click resets the seeded scenario and starts a guided replay."}</p> : null}
+        {!operatorAuthorized ? <form className="operator-form" onSubmit={(event) => void unlockControls(event)}>
+          <label htmlFor="operator-token">Operator token</label>
+          <input id="operator-token" type="password" autoComplete="off" value={operatorToken} onChange={(event) => setOperatorToken(event.target.value)} required aria-describedby={operatorError ? "operator-error" : undefined} />
+          <button type="submit" disabled={operatorBusy}>Unlock controls</button>
+          {operatorError ? <span id="operator-error" role="alert">{operatorError}</span> : null}
+        </form> : <button type="button" className="operator-lock" onClick={() => void lockControls()}>Lock controls</button>}
         <div className="presenter-actions">
-          {!presenter.active ? <button type="button" onClick={() => void startPresenter()} disabled={!snapshot || busy !== null || !connected}>Run demo</button> : <>
+          {!presenter.active ? <button type="button" onClick={() => void startPresenter()} disabled={!operatorAuthorized || !snapshot || busy !== null || !connected}>Run demo</button> : <>
             <button type="button" onClick={() => void pausePresenter()} disabled={presenter.paused || busy !== null || !connected}>Pause demo</button>
             <button type="button" onClick={() => void resumePresenter()} disabled={!presenter.paused || presenter.phase === 6 || busy !== null || !connected}>Resume</button>
             <button type="button" onClick={() => void startPresenter()} disabled={busy !== null || !connected}>Restart</button>
@@ -490,10 +537,10 @@ export function MissionControl() {
             <div className="comm-topline">
               <div className="comm-state"><span>COMMUNICATION LINK</span><strong aria-live="polite">{linkState}</strong></div>
               <div className="comm-controls" aria-label="Link controls">
-                <button type="button" aria-pressed={linkState === "UP"} disabled={!snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("normal")}>Normal</button>
-                <button type="button" aria-pressed={linkState === "DEGRADED"} disabled={!snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("degraded")}>Degraded</button>
-                <button type="button" aria-pressed={linkState === "DOWN"} disabled={!snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("outage")}>Outage</button>
-                <button type="button" aria-pressed={linkState === "RECOVERING"} disabled={!snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("recovery")}>Recovery</button>
+                <button type="button" aria-pressed={linkState === "UP"} disabled={!operatorAuthorized || !snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("normal")}>Normal</button>
+                <button type="button" aria-pressed={linkState === "DEGRADED"} disabled={!operatorAuthorized || !snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("degraded")}>Degraded</button>
+                <button type="button" aria-pressed={linkState === "DOWN"} disabled={!operatorAuthorized || !snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("outage")}>Outage</button>
+                <button type="button" aria-pressed={linkState === "RECOVERING"} disabled={!operatorAuthorized || !snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("recovery")}>Recovery</button>
               </div>
             </div>
             <div className="comm-metrics">
@@ -516,7 +563,7 @@ export function MissionControl() {
             <RiskEvidencePanel
               detail={selectedConjunctionDetail}
               evaluation={selectedConjunctionEvaluation}
-              busy={busy !== null}
+              busy={!operatorAuthorized || busy !== null}
               onAcknowledge={() => void acknowledgeSelected()}
             />
           ) : null}

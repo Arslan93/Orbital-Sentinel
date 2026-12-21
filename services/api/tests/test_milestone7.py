@@ -99,6 +99,7 @@ def test_health_readiness_structured_errors_and_evaluation_guard() -> None:
     app.state.settings = replace(original, evaluation_enabled=False)
     try:
         with TestClient(app) as client:
+            client.headers.update({"Authorization": "Bearer test-only-control-token-for-tests-123456"})
             assert client.get("/healthz").json() == {"status": "ok"}
             assert client.get("/readyz").json() == {"status": "ready"}
             forbidden = client.get("/api/evaluation")

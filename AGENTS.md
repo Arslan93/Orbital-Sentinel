@@ -12,6 +12,8 @@
 - `services/api/app/reporting.py` renders incident HTML and CSV from ground mission evidence. Evaluation fields are opt-in only.
 - `services/api/app/main.py` exposes ground snapshots, link APIs and scenario controls. Keep `/api/observation` compatible with Milestone 1 but source it only from ground ingestion.
 - `services/api/app/settings.py` validates environment configuration at process startup. Explicit CORS origins and server-side evaluation gating must remain independent of the browser's display toggle.
+- `services/api/app/main.py` must require the configured `DEMO_CONTROL_TOKEN` bearer token on every POST/PUT control route. The API fails closed when no token is configured; all GET routes remain read-only. Protect any future control route before exposing it.
+- `apps/web/app/api/control` owns the same-origin operator session and strict allowlist proxy. Keep the token in Next.js runtime only, never in `NEXT_PUBLIC_*`, a build argument, local storage, repository files or a client response. Browser controls must call the proxy, not the API directly. Use an HttpOnly cookie and origin checks for cookie-backed writes.
 - `apps/web/lib/scenario.ts` mirrors the public ground API. The globe renders estimated track positions. Raw measurement and truth markers require an explicit evaluation toggle.
 - The frontend alert rail orders active events by severity and TCA. Pair focus, trajectories, TCA/miss marker and distance chart must all use conjunction evidence from track estimates.
 - Keep scenario controls idempotent. Reset must return the same paused epoch snapshot and fresh communication baseline for a given seed.
@@ -61,9 +63,9 @@
 - Invert delivered evidence with reflectivity bounds 0.2–0.8 and ±2σ signal/range bounds. Median lower and upper endpoints combine samples deterministically. Include count, assumptions, last-observation age and stale flag. Reset clears size evidence.
 - End-to-end delay metrics use delivery scenario time minus observed tick time converted to wall milliseconds; include mean, p50 and p95, peak retained queue depth after dispatch and measured recovery duration. Accepted track history supplies uncertainty history.
 - Default mission evidence, JSON incident evidence, CSV metrics and printable HTML exclude evaluation and private truth. `include_evaluation=true` is the explicit exception. No size estimate may alter conjunction severity. Reports contain no maneuver advice.
-- `EVALUATION_MODE=false` must reject `/api/evaluation` and all `include_evaluation=true` requests, even when a caller bypasses the frontend. `NEXT_PUBLIC_EVALUATION_MODE` is presentation only; public deployment must set both switches to false.
+- `ENABLE_EVALUATION_MODE=false` must reject `/api/evaluation` and all `include_evaluation=true` requests, even when a caller bypasses the frontend. `NEXT_PUBLIC_EVALUATION_MODE` is presentation only; public deployment must set both switches to false.
 - The standard scenario is 10 objects. The `SCENARIO_OBJECT_COUNT=50` stress preset adds ordinary debris while preserving SAT-01/SHARD-09 geometry, private photometry, IDs and truth separation. Do not use stress configuration as a new scientific calibration.
-- Docker and separate-host deployment use one stateful API process. No shared persistence, multi-replica coordination or authentication is implied. Health and readiness endpoints reveal no simulator truth.
+- Docker and separate-host deployment use one stateful API process. `API_REPLICA_COUNT=1` validates configuration, and the hosting platform must also have exactly one API replica. No shared persistence or multi-replica coordination exists. Health and readiness endpoints reveal no simulator truth.
 
 ## Required checks
 
@@ -72,6 +74,7 @@
 - Run `npm run typecheck` and `npm run build` from `apps/web` after frontend changes.
 - For UI changes, inspect desktop and mobile widths. Check ten objects and markers, alert rail ordering/selection, evidence, acknowledgement, pair camera focus, trajectories, TCA marker, distance chart, thresholds, stale/uncertainty effects, evaluation toggle, console health and overflow.
 - For Milestone 7, test settings validation, disabled-evaluation guards, structured errors, exact presenter hold, 50-object reset/count, separated delay metrics and zero-latency semantics. Run `./scripts/test.sh`, a 15-minute readiness/snapshot stability check, standard and stress benchmarks, Docker build/start when the runtime is available, three presenter replays, keyboard/reduced-motion QA and A4 report preview. Record exact results in README.
+- For release hardening, test every write endpoint without a token, with a wrong token and with a valid token; test fail-closed unconfigured state, proxy allowlisting, operator login/logout, same-origin behavior, and favicon paths on both hosts. Public smoke testing precedes the release tag.
 
 ## Scope
 

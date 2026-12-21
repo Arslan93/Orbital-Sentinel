@@ -20,5 +20,8 @@ test = ["httpx2>=2,<3", "pytest>=8,<10"]
 where = ["."]
 include = ["app*"]
 
+[tool.setuptools.package-data]
+app = ["static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

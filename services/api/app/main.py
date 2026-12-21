@@ -1,11 +1,14 @@
 """Ground-facing API. Simulator measurements are never returned directly."""
 
 from contextlib import asynccontextmanager
+import hmac
+from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse
 
 from .communication import MissionPipeline
 from .models import (
@@ -35,6 +38,16 @@ from .simulation import ScenarioEngine
 
 
 SETTINGS = Settings.from_env()
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def require_control_token(request: Request) -> None:
+    configured = request.app.state.settings.demo_control_token
+    if not configured:
+        raise HTTPException(status_code=503, detail="Control authentication is not configured")
+    scheme, separator, supplied = request.headers.get("authorization", "").partition(" ")
+    if not separator or scheme.lower() != "bearer" or not hmac.compare_digest(supplied, configured):
+        raise HTTPException(status_code=401, detail="A valid control bearer token is required", headers={"WWW-Authenticate": "Bearer"})
 
 
 def _evaluation_allowed(request: Request, requested: bool = True) -> bool:
@@ -64,8 +77,8 @@ app.add_middleware(
 
 @app.exception_handler(HTTPException)
 async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
-    code = "NOT_FOUND" if exc.status_code == 404 else "EVALUATION_DISABLED" if exc.status_code == 403 else "API_ERROR"
-    return JSONResponse(status_code=exc.status_code, content={"error": {"code": code, "message": str(exc.detail)}})
+    code = {401: "CONTROL_UNAUTHORIZED", 403: "EVALUATION_DISABLED", 404: "NOT_FOUND", 503: "SERVICE_UNAVAILABLE"}.get(exc.status_code, "API_ERROR")
+    return JSONResponse(status_code=exc.status_code, content={"error": {"code": code, "message": str(exc.detail)}}, headers=exc.headers)
 
 
 @app.exception_handler(RequestValidationError)
@@ -79,6 +92,16 @@ async def validation_error(_request: Request, exc: RequestValidationError) -> JS
 @app.get("/healthz")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/icon.svg", include_in_schema=False)
+def icon_svg() -> FileResponse:
+    return FileResponse(STATIC_DIR / "icon.svg", media_type="image/svg+xml")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon_ico() -> FileResponse:
+    return FileResponse(STATIC_DIR / "favicon.ico", media_type="image/x-icon")
 
 
 @app.get("/readyz")
@@ -101,7 +124,7 @@ def get_scenario(request: Request) -> ScenarioSnapshot:
     return request.app.state.pipeline.snapshot()
 
 
-@app.post("/api/scenario/start", response_model=ScenarioSnapshot)
+@app.post("/api/scenario/start", response_model=ScenarioSnapshot, dependencies=[Depends(require_control_token)])
 def start_scenario(request: Request, stop_at_sim_s: float | None = None) -> ScenarioSnapshot:
     try:
         return request.app.state.pipeline.start_scenario(stop_at_sim_s)
@@ -109,12 +132,12 @@ def start_scenario(request: Request, stop_at_sim_s: float | None = None) -> Scen
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
-@app.post("/api/scenario/pause", response_model=ScenarioSnapshot)
+@app.post("/api/scenario/pause", response_model=ScenarioSnapshot, dependencies=[Depends(require_control_token)])
 def pause_scenario(request: Request) -> ScenarioSnapshot:
     return request.app.state.pipeline.pause_scenario()
 
 
-@app.post("/api/scenario/reset", response_model=ScenarioSnapshot)
+@app.post("/api/scenario/reset", response_model=ScenarioSnapshot, dependencies=[Depends(require_control_token)])
 def reset_scenario(request: Request) -> ScenarioSnapshot:
     return request.app.state.pipeline.reset_scenario()
 
@@ -129,12 +152,12 @@ def get_link_events(request: Request) -> CommunicationEventList:
     return request.app.state.pipeline.events()
 
 
-@app.post("/api/link/control", response_model=ScenarioSnapshot)
+@app.post("/api/link/control", response_model=ScenarioSnapshot, dependencies=[Depends(require_control_token)])
 def control_link(command: LinkControlRequest, request: Request) -> ScenarioSnapshot:
     return request.app.state.pipeline.control_link(command.mode)
 
 
-@app.put("/api/link/config", response_model=LinkStatus)
+@app.put("/api/link/config", response_model=LinkStatus, dependencies=[Depends(require_control_token)])
 def configure_link(config: LinkConfig, request: Request) -> LinkStatus:
     return request.app.state.pipeline.configure(config)
 
@@ -214,7 +237,7 @@ def get_conjunction_config(request: Request) -> ConjunctionConfig:
     return request.app.state.pipeline.conjunction_config()
 
 
-@app.put("/api/conjunctions/config", response_model=ScenarioSnapshot)
+@app.put("/api/conjunctions/config", response_model=ScenarioSnapshot, dependencies=[Depends(require_control_token)])
 def put_conjunction_config(config: ConjunctionConfig, request: Request) -> ScenarioSnapshot:
     return request.app.state.pipeline.configure_conjunctions(config)
 
@@ -245,7 +268,7 @@ def get_conjunction_history(event_id: str, request: Request) -> ConjunctionHisto
     return history
 
 
-@app.post("/api/conjunctions/{event_id}/ack", response_model=ConjunctionDetail)
+@app.post("/api/conjunctions/{event_id}/ack", response_model=ConjunctionDetail, dependencies=[Depends(require_control_token)])
 def acknowledge_conjunction(event_id: str, request: Request) -> ConjunctionDetail:
     detail = request.app.state.pipeline.acknowledge_conjunction(event_id)
     if detail is None:

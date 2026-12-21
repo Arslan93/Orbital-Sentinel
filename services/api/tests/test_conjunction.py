@@ -395,6 +395,7 @@ def test_evaluation_reports_numeric_errors_for_interior_truth_tca() -> None:
 def test_conjunction_api_schema_acknowledge_and_reset() -> None:
     wall = FakeMonotonic()
     with TestClient(app) as client:
+        client.headers.update({"Authorization": "Bearer test-only-control-token-for-tests-123456"})
         app.state.pipeline = MissionPipeline(ScenarioEngine(monotonic_source=wall), wall)
         wall.advance(2)
         snapshot = client.get("/api/scenario").json()

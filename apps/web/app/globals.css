@@ -438,6 +438,11 @@ button:focus-visible, a:focus-visible { outline: 2px solid #fff2a6 !important; o
 .presenter-actions button:first-child { border-color: #41cdd1; color: #dfffff; }
 .presenter-actions button[aria-pressed="true"] { border-color: #69d5da; color: #6be6e8; }
 .presenter-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.operator-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 10px; color: #c8e1ec; }
+.operator-form input { width: 145px; min-width: 0; padding: 7px 8px; border: 1px solid #4b8198; border-radius: 2px; color: #e9faff; background: #04141e; font: inherit; }
+.operator-form button, .operator-lock { padding: 7px 9px; border: 1px solid #4b8198; color: #d6edf6; background: #0b3040; font: inherit; font-size: 10px; cursor: pointer; }
+.operator-form [role="alert"] { flex-basis: 100%; color: #ffbf9f; }
+.operator-form :focus-visible, .operator-lock:focus-visible { outline: 2px solid #71eaf0; outline-offset: 2px; }
 .connection-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; padding: 8px 25px; border-bottom: 1px solid #a66a45; color: #ffd39e; background: #2b1b19; font-size: 10px; }
 .connection-banner span { color: #e5c8af; }
 .connection-banner button { margin-left: auto; }

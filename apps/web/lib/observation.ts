@@ -6,7 +6,7 @@ export type Observation = {
   noise_sigma_km: number;
 };
 
-const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export async function getObservation(signal: AbortSignal): Promise<Observation> {
   const response = await fetch(`${apiBase}/api/observation`, {
