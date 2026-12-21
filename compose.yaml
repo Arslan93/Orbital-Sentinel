@@ -1,0 +1,28 @@
+services:
+  api:
+    build: ./services/api
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      EVALUATION_MODE: ${EVALUATION_MODE:-true}
+      SCENARIO_SEED: ${SCENARIO_SEED:-2402}
+      SCENARIO_TIME_SCALE: ${SCENARIO_TIME_SCALE:-30}
+      SCENARIO_OBJECT_COUNT: ${SCENARIO_OBJECT_COUNT:-10}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  web:
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_EVALUATION_MODE: ${NEXT_PUBLIC_EVALUATION_MODE:-true}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy

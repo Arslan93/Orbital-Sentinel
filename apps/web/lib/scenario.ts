@@ -148,6 +148,11 @@ export type MissionEvidence = {
     delay_mean_ms: number | null;
     delay_p50_ms: number | null;
     delay_p95_ms: number | null;
+    transport_p50_ms: number | null;
+    transport_p95_ms: number | null;
+    recovery_age_p50_ms: number | null;
+    recovery_age_p95_ms: number | null;
+    last_outage_duration_s: number | null;
     peak_queue_depth: number;
     last_recovery_duration_s: number | null;
     delivered: number;
@@ -237,7 +242,7 @@ export type CommunicationEvent = {
   observationId: string | null;
 };
 
-const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
 export async function getScenario(signal: AbortSignal): Promise<ScenarioSnapshot> {
   return requestScenario("GET", "/api/scenario", signal);
@@ -246,8 +251,10 @@ export async function getScenario(signal: AbortSignal): Promise<ScenarioSnapshot
 export async function controlScenario(
   action: ScenarioAction,
   signal: AbortSignal,
+  stopAtSimS?: number,
 ): Promise<ScenarioSnapshot> {
-  return requestScenario("POST", `/api/scenario/${action}`, signal);
+  const suffix = stopAtSimS === undefined ? "" : `?stop_at_sim_s=${stopAtSimS}`;
+  return requestScenario("POST", `/api/scenario/${action}${suffix}`, signal);
 }
 
 export async function controlLink(mode: LinkMode, signal: AbortSignal): Promise<ScenarioSnapshot> {
@@ -495,7 +502,7 @@ function isScenarioSnapshot(value: unknown): value is ScenarioSnapshot {
     typeof scenario.name === "string" &&
     typeof scenario.seed === "number" &&
     typeof scenario.epoch_utc === "string" &&
-    scenario.objects.length === 10 &&
+    [10, 50].includes(scenario.objects.length) &&
     scenario.objects.every((item) => isRecord(item) &&
       typeof item.object_id === "string" &&
       typeof item.name === "string" &&

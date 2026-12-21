@@ -258,15 +258,25 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
     resize();
 
     let frame = 0;
-    const animate = () => {
+    let sampledFrames = 0;
+    let sampleStartedAt = 0;
+    const animate = (timestamp: number) => {
       frame = window.requestAnimationFrame(animate);
+      if (!sampleStartedAt) sampleStartedAt = timestamp;
+      sampledFrames += 1;
+      const sampleDuration = timestamp - sampleStartedAt;
+      if (sampleDuration >= 1000) {
+        mount.dataset.fps = (sampledFrames * 1000 / sampleDuration).toFixed(1);
+        sampledFrames = 0;
+        sampleStartedAt = timestamp;
+      }
       currentLookRef.current.lerp(cameraTargetRef.current, 0.06);
       camera.lookAt(currentLookRef.current);
       const desiredDistance = Math.max(focusRef.current?.group.visible ? 7.75 : 8.3, minDistanceRef.current);
       camera.position.z += (desiredDistance - camera.position.z) * 0.06;
       renderer.render(scene, camera);
     };
-    animate();
+    frame = window.requestAnimationFrame(animate);
 
     return () => {
       window.cancelAnimationFrame(frame);
@@ -287,6 +297,7 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
       haloTexturesRef.current.forEach((texture) => texture.dispose());
       haloTexturesRef.current.clear();
       renderer.dispose();
+      delete mount.dataset.fps;
       mount.removeChild(renderer.domElement);
     };
   }, []);

@@ -3,7 +3,9 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from .communication import MissionPipeline
 from .models import (
@@ -28,21 +30,62 @@ from .models import (
     TrackRejectionList,
 )
 from .reporting import incident_html, metrics_csv
+from .settings import Settings
+from .simulation import ScenarioEngine
+
+
+SETTINGS = Settings.from_env()
+
+
+def _evaluation_allowed(request: Request, requested: bool = True) -> bool:
+    if requested and not request.app.state.settings.evaluation_enabled:
+        raise HTTPException(status_code=403, detail="Evaluation mode is disabled")
+    return requested
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.pipeline = MissionPipeline()
+    settings = app.state.settings
+    app.state.pipeline = MissionPipeline(engine=ScenarioEngine(
+        seed=settings.seed, object_count=settings.object_count, time_scale=settings.time_scale,
+    ))
     yield
 
 
-app = FastAPI(title="Orbital Sentinel API", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="Orbital Sentinel API", version="0.7.0", lifespan=lifespan)
+app.state.settings = SETTINGS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=list(SETTINGS.cors_origins),
     allow_methods=["GET", "POST", "PUT"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(HTTPException)
+async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
+    code = "NOT_FOUND" if exc.status_code == 404 else "EVALUATION_DISABLED" if exc.status_code == 403 else "API_ERROR"
+    return JSONResponse(status_code=exc.status_code, content={"error": {"code": code, "message": str(exc.detail)}})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"error": {
+        "code": "VALIDATION_ERROR", "message": "Request validation failed",
+        "fields": [".".join(str(part) for part in error["loc"]) for error in exc.errors()],
+    }})
+
+
+@app.get("/healthz")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+def ready(request: Request) -> dict[str, str]:
+    if not hasattr(request.app.state, "pipeline"):
+        raise HTTPException(status_code=503, detail="Mission pipeline is not initialized")
+    return {"status": "ready"}
 
 
 @app.get("/api/observation", response_model=LegacyObservationResponse)
@@ -59,8 +102,11 @@ def get_scenario(request: Request) -> ScenarioSnapshot:
 
 
 @app.post("/api/scenario/start", response_model=ScenarioSnapshot)
-def start_scenario(request: Request) -> ScenarioSnapshot:
-    return request.app.state.pipeline.start_scenario()
+def start_scenario(request: Request, stop_at_sim_s: float | None = None) -> ScenarioSnapshot:
+    try:
+        return request.app.state.pipeline.start_scenario(stop_at_sim_s)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @app.post("/api/scenario/pause", response_model=ScenarioSnapshot)
@@ -117,6 +163,7 @@ def get_track_rejections(object_id: str, request: Request) -> TrackRejectionList
 @app.get("/api/evaluation", response_model=EvaluationSnapshot)
 def get_evaluation(request: Request) -> EvaluationSnapshot:
     """Evaluation-only route; regular snapshots never serialize truth."""
+    _evaluation_allowed(request)
     return request.app.state.pipeline.evaluation()
 
 
@@ -135,12 +182,12 @@ def get_size(object_id: str, request: Request) -> SizeEstimate:
 
 @app.get("/api/mission/evidence", response_model=MissionEvidence, response_model_exclude_none=True)
 def get_mission_evidence(request: Request, include_evaluation: bool = False) -> MissionEvidence:
-    return request.app.state.pipeline.mission_evidence(include_evaluation)
+    return request.app.state.pipeline.mission_evidence(_evaluation_allowed(request, include_evaluation))
 
 
 @app.get("/api/mission/metrics.csv")
 def export_metrics_csv(request: Request, include_evaluation: bool = False) -> Response:
-    body = metrics_csv(request.app.state.pipeline.mission_evidence(include_evaluation))
+    body = metrics_csv(request.app.state.pipeline.mission_evidence(_evaluation_allowed(request, include_evaluation)))
     return Response(body, media_type="text/csv", headers={
         "Content-Disposition": 'attachment; filename="orbital-sentinel-metrics.csv"'
     })
@@ -148,7 +195,7 @@ def export_metrics_csv(request: Request, include_evaluation: bool = False) -> Re
 
 @app.get("/api/incidents/{event_id}/evidence.json", response_model=IncidentEvidence, response_model_exclude_none=True)
 def export_incident_evidence(event_id: str, request: Request, include_evaluation: bool = False) -> IncidentEvidence:
-    report = request.app.state.pipeline.incident_evidence(event_id, include_evaluation)
+    report = request.app.state.pipeline.incident_evidence(event_id, _evaluation_allowed(request, include_evaluation))
     if report is None:
         raise HTTPException(status_code=404, detail="Unknown conjunction event")
     return report
@@ -156,7 +203,7 @@ def export_incident_evidence(event_id: str, request: Request, include_evaluation
 
 @app.get("/api/incidents/{event_id}/report")
 def get_incident_report(event_id: str, request: Request, include_evaluation: bool = False) -> Response:
-    report = request.app.state.pipeline.incident_evidence(event_id, include_evaluation)
+    report = request.app.state.pipeline.incident_evidence(event_id, _evaluation_allowed(request, include_evaluation))
     if report is None:
         raise HTTPException(status_code=404, detail="Unknown conjunction event")
     return Response(incident_html(report), media_type="text/html")

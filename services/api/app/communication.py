@@ -51,6 +51,7 @@ class _QueuedPacket:
     sequence_number: int
     observation_id: str
     wire_payload: dict[str, Any]
+    observed_wall: float
 
 
 class GroundIngestion:
@@ -108,7 +109,7 @@ class MissionPipeline:
         self._config = LinkConfig()
         self._state = LinkState.UP
         self._queue: deque[_QueuedPacket] = deque()
-        self._in_flight: list[tuple[float, int, _QueuedPacket, float]] = []
+        self._in_flight: list[tuple[float, int, _QueuedPacket, float, float, bool]] = []
         object_ids = {obj.object_id for obj in self.engine.scenario.objects}
         self.tracker = TrackManager(object_ids)
         self.sizes = SizeEstimator(object_ids - {"SAT-01"})
@@ -129,6 +130,10 @@ class MissionPipeline:
         self._invalid = 0
         self._last_latency_ms: float | None = None
         self._delays_ms: list[float] = []
+        self._transport_delays_ms: list[float] = []
+        self._recovery_ages_ms: list[float] = []
+        self._outage_started_wall: float | None = None
+        self._last_outage_duration_s: float | None = None
         self._peak_queue_depth = 0
         self._recovery_started_wall: float | None = None
         self._last_recovery_duration_s: float | None = None
@@ -164,7 +169,8 @@ class MissionPipeline:
             self._event("QUEUE_OVERFLOW", "Oldest onboard observation evicted", clock, evicted)
         self._queue.append(packet)
 
-    def _enqueue_tick(self, tick: int, clock: SimulationClock) -> None:
+    def _enqueue_tick(self, tick: int, clock: SimulationClock, now: float) -> None:
+        observed_wall = now - max(0.0, clock.elapsed_sim_seconds - tick * OBSERVATION_STEP_SIM_S) / clock.speed
         for observation in self.engine.observations_for_tick(tick):
             observation_id = (
                 f"{self.engine.scenario.scenario_id}:{observation.object_id}:{observation.sample_id}"
@@ -178,6 +184,7 @@ class MissionPipeline:
                 sequence_number=self._next_sequence,
                 observation_id=observation_id,
                 wire_payload=envelope.model_dump(mode="json", by_alias=True),
+                observed_wall=observed_wall,
             )
             self._next_sequence += 1
             self._generated += 1
@@ -210,21 +217,24 @@ class MissionPipeline:
         latency_ms = max(0.0, base_latency + (jitter_draw * 2 - 1) * jitter)
         due = now + latency_ms / 1000.0
         self._transmission_order += 1
-        heappush(self._in_flight, (due, self._transmission_order, packet, latency_ms))
+        flight = (due, self._transmission_order, packet, latency_ms, now, self._state == LinkState.RECOVERING)
+        heappush(self._in_flight, flight)
         if duplicate_draw < self._config.duplicate_rate:
             self._transmission_order += 1
-            heappush(self._in_flight, (due, self._transmission_order, packet, latency_ms))
+            heappush(self._in_flight, (due, self._transmission_order, packet, latency_ms, now, self._state == LinkState.RECOVERING))
 
     def _deliver_due(self, now: float, clock: SimulationClock) -> None:
         accepted = 0
         while self._in_flight and self._in_flight[0][0] <= now:
-            _, _, packet, latency_ms = heappop(self._in_flight)
+            _, _, packet, latency_ms, sent_wall, recovering = heappop(self._in_flight)
             result = self._ground.ingest(packet.wire_payload, clock.scenario_time_utc)
             if result == "accepted":
                 self._delivered += 1
                 self._last_latency_ms = latency_ms
-                observed_elapsed = (packet.wire_payload["observation"]["sample_id"] - 1) * OBSERVATION_STEP_SIM_S
-                self._delays_ms.append(max(0.0, (clock.elapsed_sim_seconds - observed_elapsed) / clock.speed * 1000))
+                self._delays_ms.append(max(0.0, (now - packet.observed_wall) * 1000))
+                self._transport_delays_ms.append(max(0.0, (now - sent_wall) * 1000))
+                if recovering:
+                    self._recovery_ages_ms.append(max(0.0, (now - packet.observed_wall) * 1000))
                 accepted += 1
             elif result == "duplicate":
                 self._duplicates += 1
@@ -251,7 +261,7 @@ class MissionPipeline:
         current_tick = int(clock.elapsed_sim_seconds // OBSERVATION_STEP_SIM_S)
         new_ticks = current_tick - self._last_tick
         for tick in range(self._last_tick + 1, current_tick + 1):
-            self._enqueue_tick(tick, clock)
+            self._enqueue_tick(tick, clock, now)
         self._last_tick = current_tick
         if new_ticks and self._state == LinkState.DOWN:
             self._event("BUFFERED", f"Onboard buffered {new_ticks * len(self.engine.scenario.objects)} observation(s)", clock)
@@ -365,11 +375,18 @@ class MissionPipeline:
 
     def _communication_metrics_locked(self) -> CommunicationMetrics:
         delays = np.asarray(self._delays_ms, dtype=float)
+        transport = np.asarray(self._transport_delays_ms, dtype=float)
+        recovery = np.asarray(self._recovery_ages_ms, dtype=float)
         return CommunicationMetrics(
             delay_count=len(delays),
             delay_mean_ms=float(delays.mean()) if len(delays) else None,
             delay_p50_ms=float(np.percentile(delays, 50)) if len(delays) else None,
             delay_p95_ms=float(np.percentile(delays, 95)) if len(delays) else None,
+            transport_p50_ms=float(np.percentile(transport, 50)) if len(transport) else None,
+            transport_p95_ms=float(np.percentile(transport, 95)) if len(transport) else None,
+            recovery_age_p50_ms=float(np.percentile(recovery, 50)) if len(recovery) else None,
+            recovery_age_p95_ms=float(np.percentile(recovery, 95)) if len(recovery) else None,
+            last_outage_duration_s=self._last_outage_duration_s,
             peak_queue_depth=self._peak_queue_depth,
             last_recovery_duration_s=self._last_recovery_duration_s,
             delivered=self._delivered,
@@ -476,7 +493,7 @@ class MissionPipeline:
             if target != self._state:
                 if target == LinkState.DOWN:
                     # In-flight transmissions return onboard; recovery will rate-limit them.
-                    pending = {packet.sequence_number: packet for _, _, packet, _ in self._in_flight}
+                    pending = {packet.sequence_number: packet for _, _, packet, _, _, _ in self._in_flight}
                     self._in_flight.clear()
                     self._queue = deque([
                         *sorted(pending.values(), key=lambda item: item.sequence_number),
@@ -487,6 +504,11 @@ class MissionPipeline:
                         self._dropped += 1
                         self._event("QUEUE_OVERFLOW", "Oldest onboard observation evicted", clock, evicted)
                 self._state = target
+                if target == LinkState.DOWN:
+                    self._outage_started_wall = self._monotonic_source()
+                elif self._outage_started_wall is not None:
+                    self._last_outage_duration_s = max(0.0, self._monotonic_source() - self._outage_started_wall)
+                    self._outage_started_wall = None
                 self._recovery_started_wall = self._monotonic_source() if target == LinkState.RECOVERING else None
                 self._recovery_credit = 0.0
                 self._event("STATE_CHANGED", f"Link state set to {target.value}", clock)
@@ -503,10 +525,10 @@ class MissionPipeline:
             self._event("CONFIG_CHANGED", "Link parameters updated", clock)
             return self._status_locked(self._advance_locked())
 
-    def start_scenario(self) -> ScenarioSnapshot:
+    def start_scenario(self, stop_at_sim_s: float | None = None) -> ScenarioSnapshot:
         with self._lock:
             self._advance_locked()
-            self.engine.start()
+            self.engine.start(stop_at_sim_s)
             return self._snapshot_locked(self._advance_locked())
 
     def pause_scenario(self) -> ScenarioSnapshot:
@@ -539,6 +561,10 @@ class MissionPipeline:
             self._generated = self._delivered = self._dropped = self._duplicates = self._invalid = 0
             self._last_latency_ms = None
             self._delays_ms.clear()
+            self._transport_delays_ms.clear()
+            self._recovery_ages_ms.clear()
+            self._outage_started_wall = None
+            self._last_outage_duration_s = None
             self._peak_queue_depth = 0
             self._recovery_started_wall = None
             self._last_recovery_duration_s = None

@@ -50,11 +50,11 @@ class _TruthOrbit:
     initial_phase_rad: float
 
 
-def _make_scenario(seed: int) -> Scenario:
+def _make_scenario(seed: int, object_count: int = 10) -> Scenario:
     objects = [SpaceObject(object_id="SAT-01", name="Sentinel One", kind=ObjectKind.PROTECTED)]
     objects.extend(
         SpaceObject(object_id=f"DEB-{index:02d}", name=f"Debris {index:02d}", kind=ObjectKind.DEBRIS)
-        for index in range(1, 9)
+        for index in range(1, object_count - 1)
     )
     objects.append(SpaceObject(object_id="SHARD-09", name="Silent Shard", kind=ObjectKind.HAZARDOUS))
     return Scenario(
@@ -66,11 +66,11 @@ def _make_scenario(seed: int) -> Scenario:
     )
 
 
-def _make_truth_orbits(seed: int) -> dict[str, _TruthOrbit]:
+def _make_truth_orbits(seed: int, object_count: int = 10) -> dict[str, _TruthOrbit]:
     """Truth parameters never enter Scenario or a response model."""
     rng = np.random.default_rng(seed)
     orbits = {"SAT-01": _TruthOrbit(ORBIT_RADIUS_KM, 0.48, 0.0, 0.42)}
-    for index in range(1, 9):
+    for index in range(1, object_count - 1):
         orbits[f"DEB-{index:02d}"] = _TruthOrbit(
             radius_km=float(rng.uniform(EARTH_RADIUS_KM + 380, EARTH_RADIUS_KM + 1250)),
             inclination_rad=float(rng.uniform(0.12, 1.15)),
@@ -87,16 +87,21 @@ class ScenarioEngine:
         self,
         seed: int = DEFAULT_SCENARIO_SEED,
         monotonic_source: Callable[[], float] = monotonic,
+        object_count: int = 10,
+        time_scale: float = SIMULATION_SPEED,
     ) -> None:
-        self.scenario = _make_scenario(seed)
-        self._truth_orbits = _make_truth_orbits(seed)
+        if object_count not in (10, 50) or time_scale <= 0:
+            raise ValueError("unsupported scenario configuration")
+        self.scenario = _make_scenario(seed, object_count)
+        self._truth_orbits = _make_truth_orbits(seed, object_count)
+        self._time_scale = time_scale
         photometry_rng = np.random.default_rng(np.random.SeedSequence([seed, 6042]))
         self._truth_photometry = {
             f"DEB-{index:02d}": (
                 float(photometry_rng.uniform(0.15, 1.8)),
                 float(photometry_rng.uniform(0.25, 0.7)),
             )
-            for index in range(1, 9)
+            for index in range(1, object_count - 1)
         }
         self._truth_photometry["SHARD-09"] = (0.8, 0.35)
         self._monotonic_source = monotonic_source
@@ -104,12 +109,19 @@ class ScenarioEngine:
         self._wall_anchor = monotonic_source()
         self._elapsed_at_anchor = 0.0
         self._running = True  # Preserve the original live-on-load slice.
+        self._stop_at_sim_s: float | None = None
 
     def _elapsed_locked(self) -> float:
         if not self._running:
             return self._elapsed_at_anchor
         wall_delta = max(0.0, self._monotonic_source() - self._wall_anchor)
-        return self._elapsed_at_anchor + wall_delta * SIMULATION_SPEED
+        elapsed = self._elapsed_at_anchor + wall_delta * self._time_scale
+        if self._stop_at_sim_s is not None and elapsed >= self._stop_at_sim_s:
+            self._elapsed_at_anchor = self._stop_at_sim_s
+            self._stop_at_sim_s = None
+            self._running = False
+            return self._elapsed_at_anchor
+        return elapsed
 
     def _truth_state(self, object_id: str, elapsed_sim_seconds: float) -> StateVector:
         """Internal truth, never serialized by the API."""
@@ -201,7 +213,7 @@ class ScenarioEngine:
         return SimulationClock(
             scenario_time_utc=self.scenario.epoch_utc + timedelta(seconds=elapsed),
             elapsed_sim_seconds=elapsed,
-            speed=SIMULATION_SPEED,
+            speed=self._time_scale,
             running=self._running,
         )
 
@@ -222,8 +234,12 @@ class ScenarioEngine:
         with self._lock:
             return self._snapshot_locked()
 
-    def start(self) -> GeneratedSnapshot:
+    def start(self, stop_at_sim_s: float | None = None) -> GeneratedSnapshot:
         with self._lock:
+            if stop_at_sim_s is not None:
+                if stop_at_sim_s <= self._elapsed_locked():
+                    raise ValueError("presenter stop must be in the future")
+                self._stop_at_sim_s = stop_at_sim_s
             if not self._running:
                 self._wall_anchor = self._monotonic_source()
                 self._running = True
@@ -234,6 +250,7 @@ class ScenarioEngine:
             if self._running:
                 self._elapsed_at_anchor = self._elapsed_locked()
                 self._running = False
+            self._stop_at_sim_s = None
             return self._snapshot_locked()
 
     def reset(self) -> GeneratedSnapshot:
@@ -241,6 +258,7 @@ class ScenarioEngine:
             self._elapsed_at_anchor = 0.0
             self._wall_anchor = self._monotonic_source()
             self._running = False
+            self._stop_at_sim_s = None
             return self._snapshot_locked()
 
     def legacy_observation(self) -> LegacyObservationResponse:

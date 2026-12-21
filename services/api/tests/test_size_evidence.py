@@ -136,9 +136,13 @@ def test_communication_distribution_queue_recovery_and_tracking_summary() -> Non
     evidence = mission.mission_evidence(include_evaluation=True)
     comm = evidence.communication
     assert comm.delay_count == comm.delivered == 140
-    assert comm.delay_mean_ms == pytest.approx(428.57142857142856)
+    # Precise wall age includes the two seconds spent draining while the scenario clock is paused.
+    assert comm.delay_mean_ms == pytest.approx(857.1428571428571)
     assert comm.delay_p50_ms == 0
-    assert comm.delay_p95_ms == 3000
+    assert comm.delay_p95_ms == 4000
+    assert comm.transport_p50_ms == 0  # zero-latency emulator baseline, not physical link latency
+    assert comm.recovery_age_p50_ms == 3000
+    assert comm.last_outage_duration_s == 4
     assert comm.peak_queue_depth == 40
     assert comm.last_recovery_duration_s == 2
     assert evidence.uncertainty_history

@@ -11,15 +11,19 @@
 - `services/api/app/size.py` may consume only validated delivered brightness and measured range evidence. It must not import the simulator or read private diameter/reflectivity. `evaluation.py` alone may compare the resulting interval to truth.
 - `services/api/app/reporting.py` renders incident HTML and CSV from ground mission evidence. Evaluation fields are opt-in only.
 - `services/api/app/main.py` exposes ground snapshots, link APIs and scenario controls. Keep `/api/observation` compatible with Milestone 1 but source it only from ground ingestion.
+- `services/api/app/settings.py` validates environment configuration at process startup. Explicit CORS origins and server-side evaluation gating must remain independent of the browser's display toggle.
 - `apps/web/lib/scenario.ts` mirrors the public ground API. The globe renders estimated track positions. Raw measurement and truth markers require an explicit evaluation toggle.
 - The frontend alert rail orders active events by severity and TCA. Pair focus, trajectories, TCA/miss marker and distance chart must all use conjunction evidence from track estimates.
 - Keep scenario controls idempotent. Reset must return the same paused epoch snapshot and fresh communication baseline for a given seed.
+- Presenter mode is a browser controller over existing scenario and link routes. Its Start request may set `stop_at_sim_s=570`; the server clock must cap before later ground ingestion, contact timestamps or alert revisions. Ordinary Start/Pause retain current-time behavior. Keep the 600-second true TCA and all calibrated thresholds unchanged.
+- Browser polling must retain the last valid ground snapshot on API failures. Reconnection must refresh scenario, communication events, conjunction configuration and mission evidence before declaring the view live. Never show stale data as live.
 
 ## Units and time
 
 - Use kilometres (`*_km`) for position and kilometres per second (`*_km_s`) for velocity in code, schemas and UI.
 - Use timezone-aware UTC datetimes in Python and UTC ISO 8601 strings over HTTP. Keep the fixed scenario epoch explicit.
 - `SimulationClock.speed` is simulated seconds per wall-clock second. Observation ticks are indexed by simulated time; link latency and jitter are wall-clock milliseconds, and recovery rate is observations per wall-clock second.
+- Communication observation-to-ground age is monotonic wall time from the exact observation tick to accepted ingestion. Transport delay is transmit-to-accept time. Recovery age includes only recovery-sent packets; outage duration is wall time in DOWN. A zero transport median is valid only for the ideal zero-latency emulator and must be labelled that way.
 - Kalman state is `[position_km(3), velocity_km_s(3)]`; covariance blocks use km², km·km/s and (km/s)². Filter time steps, data age and lifecycle thresholds are simulated seconds.
 
 ## Truth separation and determinism
@@ -57,6 +61,9 @@
 - Invert delivered evidence with reflectivity bounds 0.2–0.8 and ±2σ signal/range bounds. Median lower and upper endpoints combine samples deterministically. Include count, assumptions, last-observation age and stale flag. Reset clears size evidence.
 - End-to-end delay metrics use delivery scenario time minus observed tick time converted to wall milliseconds; include mean, p50 and p95, peak retained queue depth after dispatch and measured recovery duration. Accepted track history supplies uncertainty history.
 - Default mission evidence, JSON incident evidence, CSV metrics and printable HTML exclude evaluation and private truth. `include_evaluation=true` is the explicit exception. No size estimate may alter conjunction severity. Reports contain no maneuver advice.
+- `EVALUATION_MODE=false` must reject `/api/evaluation` and all `include_evaluation=true` requests, even when a caller bypasses the frontend. `NEXT_PUBLIC_EVALUATION_MODE` is presentation only; public deployment must set both switches to false.
+- The standard scenario is 10 objects. The `SCENARIO_OBJECT_COUNT=50` stress preset adds ordinary debris while preserving SAT-01/SHARD-09 geometry, private photometry, IDs and truth separation. Do not use stress configuration as a new scientific calibration.
+- Docker and separate-host deployment use one stateful API process. No shared persistence, multi-replica coordination or authentication is implied. Health and readiness endpoints reveal no simulator truth.
 
 ## Required checks
 
@@ -64,7 +71,8 @@
 - Include size inversion, uncertainty bounds, invalid inputs, robust combination, delivered-only evidence, interval coverage, summary metrics, export schemas and report privacy in the backend suite. Inspect print preview on desktop and mobile QA for export controls.
 - Run `npm run typecheck` and `npm run build` from `apps/web` after frontend changes.
 - For UI changes, inspect desktop and mobile widths. Check ten objects and markers, alert rail ordering/selection, evidence, acknowledgement, pair camera focus, trajectories, TCA marker, distance chart, thresholds, stale/uncertainty effects, evaluation toggle, console health and overflow.
+- For Milestone 7, test settings validation, disabled-evaluation guards, structured errors, exact presenter hold, 50-object reset/count, separated delay metrics and zero-latency semantics. Run `./scripts/test.sh`, a 15-minute readiness/snapshot stability check, standard and stress benchmarks, Docker build/start when the runtime is available, three presenter replays, keyboard/reduced-motion QA and A4 report preview. Record exact results in README.
 
 ## Scope
 
-Milestone 6 adds ground-only size estimation and mission evidence. Do not add maneuver execution or claim operational collision probability.
+Milestone 7 adds presenter and deployment readiness. Do not add maneuver execution or claim operational collision probability. Do not modify calibrated geometry or risk thresholds without a failing correctness test.

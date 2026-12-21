@@ -40,6 +40,16 @@ const EMPTY_TRACKS: TrackSummary[] = [];
 const axes = ["x", "y", "z"] as const;
 const positionFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const velocityFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+const presenterPhases = [
+  { name: "TRACK ACQUISITION", cue: "Watch ten ground tracks confirm and the first warning appear." },
+  { name: "DEGRADED LINK", cue: "The link adds delay and loss while the tracker keeps estimating." },
+  { name: "OUTAGE", cue: "Ground data freezes; the onboard queue grows and uncertainty rises." },
+  { name: "STORE-AND-FORWARD", cue: "Buffered observations return in sequence during recovery." },
+  { name: "RISK ESCALATION", cue: "The calibrated pair approaches the High and Critical lead gates." },
+  { name: "CRITICAL ENCOUNTER", cue: "Inspect TCA, miss distance, uncertainty and size evidence." },
+  { name: "EVIDENCE HOLD", cue: "The clock is paused for the incident report and exports." },
+] as const;
+type ConnectionState = "loading" | "live" | "disconnected" | "error";
 
 function formatUtc(iso: string | undefined): string {
   if (!iso) return "—";
@@ -70,6 +80,13 @@ export function MissionControl() {
   const [snapshot, setSnapshot] = useState<ScenarioSnapshot | null>(null);
   const [selectedId, setSelectedId] = useState("SAT-01");
   const [connected, setConnected] = useState(false);
+  const [connectionState, setConnectionState] = useState<ConnectionState>("loading");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
+  const [presenter, setPresenter] = useState({ active: false, paused: false, phase: 0 });
+  const [cuesEnabled, setCuesEnabled] = useState(true);
+  const [muted, setMuted] = useState(true);
+  const [criticalPulse, setCriticalPulse] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [events, setEvents] = useState<CommunicationEvent[]>([]);
   const [evaluationEnabled, setEvaluationEnabled] = useState(false);
@@ -82,6 +99,10 @@ export function MissionControl() {
   const controlController = useRef<AbortController | null>(null);
   const requestGeneration = useRef(0);
   const mutating = useRef(false);
+  const hasSnapshot = useRef(false);
+  const presenterTransitioning = useRef(false);
+  const criticalSeen = useRef(false);
+  const audioContext = useRef<AudioContext | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -93,10 +114,6 @@ export function MissionControl() {
       pollingController.current = controller;
       try {
         const next = await getScenario(controller.signal);
-        if (mounted && generation === requestGeneration.current) {
-          setSnapshot(next);
-          setConnected(true);
-        }
         const [nextEvents, nextEvaluation, nextConfig, nextMissionEvidence] = await Promise.allSettled([
           getLinkEvents(controller.signal),
           evaluationEnabled ? getEvaluation(controller.signal) : Promise.resolve(null),
@@ -104,13 +121,23 @@ export function MissionControl() {
           getMissionEvidence(evaluationEnabled, controller.signal),
         ]);
         if (mounted && generation === requestGeneration.current) {
+          setSnapshot(next);
+          hasSnapshot.current = true;
+          setConnected(true);
           if (nextEvents.status === "fulfilled") setEvents(nextEvents.value);
           if (nextEvaluation.status === "fulfilled") setEvaluation(nextEvaluation.value);
           if (nextConfig.status === "fulfilled") setConjunctionConfig(nextConfig.value);
           if (nextMissionEvidence.status === "fulfilled") setMissionEvidence(nextMissionEvidence.value);
+          const failed = [nextEvents, nextEvaluation, nextConfig, nextMissionEvidence].some((result) => result.status === "rejected");
+          setConnectionState(failed ? "error" : "live");
+          setErrorMessage(failed ? "Some evidence failed to resynchronize; retrying automatically." : null);
         }
-      } catch {
-        if (mounted && generation === requestGeneration.current) setConnected(false);
+      } catch (error) {
+        if (mounted && generation === requestGeneration.current) {
+          setConnected(false);
+          setConnectionState(hasSnapshot.current ? "disconnected" : "error");
+          setErrorMessage(error instanceof Error ? error.message : "Scenario API unavailable");
+        }
       } finally {
         if (pollingController.current === controller) pollingController.current = null;
       }
@@ -124,7 +151,7 @@ export function MissionControl() {
       pollingController.current?.abort();
       controlController.current?.abort();
     };
-  }, [evaluationEnabled]);
+  }, [evaluationEnabled, retryToken]);
 
   const activeConjunctions = snapshot?.active_conjunctions ?? [];
   const activeEventId = activeConjunctions.some((event) => event.event_id === selectedEventId)
@@ -143,7 +170,7 @@ export function MissionControl() {
         const detail = await getConjunctionDetail(activeEventId!, controller.signal);
         if (mounted) setConjunctionDetail(detail);
       } catch {
-        if (mounted) setConjunctionDetail(null);
+        // Keep the last valid pair evidence visible while the API reconnects.
       }
     }
     void pollDetail();
@@ -158,8 +185,8 @@ export function MissionControl() {
   async function runMutation(
     label: string,
     execute: (signal: AbortSignal) => Promise<ScenarioSnapshot>,
-  ) {
-    if (mutating.current) return;
+  ): Promise<boolean> {
+    if (mutating.current) return false;
     mutating.current = true;
     requestGeneration.current += 1;
     pollingController.current?.abort();
@@ -169,7 +196,10 @@ export function MissionControl() {
     try {
       const next = await execute(controller.signal);
       setSnapshot(next);
+      hasSnapshot.current = true;
       setConnected(true);
+      setConnectionState("live");
+      setErrorMessage(null);
       if (label === "reset") {
         setEvaluation(null);
         setMissionEvidence(null);
@@ -183,8 +213,14 @@ export function MissionControl() {
       } catch {
         // Control succeeded even if event history is temporarily unavailable.
       }
-    } catch {
-      if (!controller.signal.aborted) setConnected(false);
+      return true;
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setConnected(false);
+        setConnectionState(hasSnapshot.current ? "disconnected" : "error");
+        setErrorMessage(error instanceof Error ? error.message : "Control request failed");
+      }
+      return false;
     } finally {
       if (controlController.current === controller) controlController.current = null;
       mutating.current = false;
@@ -199,6 +235,91 @@ export function MissionControl() {
   function runLinkControl(mode: LinkMode) {
     return runMutation(mode, (signal) => controlLink(mode, signal));
   }
+
+  async function startPresenter() {
+    const ok = await runMutation("presenter", async (signal) => {
+      await controlScenario("reset", signal);
+      return controlScenario("start", signal, 570);
+    });
+    if (ok) {
+      criticalSeen.current = false;
+      setCriticalPulse(false);
+      setSelectedId("SAT-01");
+      setSelectedEventId(null);
+      setConjunctionDetail(null);
+      setMissionEvidence(null);
+      setEvaluation(null);
+      setPresenter({ active: true, paused: false, phase: 0 });
+    }
+  }
+
+  async function pausePresenter() {
+    if (await runControl("pause")) setPresenter((current) => ({ ...current, paused: true }));
+  }
+
+  async function resumePresenter() {
+    if (await runMutation("presenter-resume", (signal) => controlScenario("start", signal, 570))) {
+      setPresenter((current) => ({ ...current, paused: false }));
+    }
+  }
+
+  async function exitPresenter() {
+    if (snapshot?.clock.running && !(await runControl("pause"))) return;
+    setPresenter({ active: false, paused: false, phase: 0 });
+    setCriticalPulse(false);
+  }
+
+  function toggleMute() {
+    if (muted && typeof window !== "undefined") {
+      audioContext.current ??= new window.AudioContext();
+      void audioContext.current.resume();
+    }
+    setMuted(!muted);
+  }
+
+  useEffect(() => {
+    if (!presenter.active || presenter.paused || !connected || busy || !snapshot || presenterTransitioning.current) return;
+    const elapsed = snapshot.clock.elapsed_sim_seconds;
+    if (elapsed >= 570 && !snapshot.clock.running) {
+      setPresenter((current) => ({ ...current, paused: true, phase: 6 }));
+      return;
+    }
+    let mode: LinkMode | null = null;
+    if (presenter.phase === 0 && elapsed >= 120) mode = "degraded";
+    if (presenter.phase === 1 && elapsed >= 210) mode = "outage";
+    if (presenter.phase === 2 && elapsed >= 300) mode = "recovery";
+    if (mode) {
+      presenterTransitioning.current = true;
+      void runLinkControl(mode).then((ok) => {
+        if (ok) setPresenter((current) => ({ ...current, phase: current.phase + 1 }));
+        presenterTransitioning.current = false;
+      });
+      return;
+    }
+    if (presenter.phase === 3 && elapsed >= 390 && snapshot.link.state === "UP") {
+      setPresenter((current) => ({ ...current, phase: 4 }));
+    } else if (presenter.phase === 4 && snapshot.active_conjunctions.some((event) => event.band === "CRITICAL")) {
+      setPresenter((current) => ({ ...current, phase: 5 }));
+    }
+  }, [snapshot, presenter, connected, busy]);
+
+  useEffect(() => {
+    if (!presenter.active || criticalSeen.current || !snapshot?.active_conjunctions.some((event) => event.band === "CRITICAL")) return;
+    criticalSeen.current = true;
+    setCriticalPulse(true);
+    window.setTimeout(() => setCriticalPulse(false), 2500);
+    if (!muted && audioContext.current?.state === "running") {
+      const oscillator = audioContext.current.createOscillator();
+      const gain = audioContext.current.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = 520;
+      gain.gain.setValueAtTime(0.035, audioContext.current.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioContext.current.currentTime + 0.25);
+      oscillator.connect(gain).connect(audioContext.current.destination);
+      oscillator.start();
+      oscillator.stop(audioContext.current.currentTime + 0.25);
+    }
+  }, [snapshot, presenter.active, muted]);
 
   function selectConjunction(event: ConjunctionSummary) {
     setSelectedEventId(event.event_id);
@@ -255,7 +376,8 @@ export function MissionControl() {
     : undefined;
 
   return (
-    <main className="mission-shell min-h-screen">
+    <main className={`mission-shell min-h-screen ${criticalPulse ? "first-critical" : ""}`}>
+      <a className="skip-link" href="#mission-controls">Skip to mission controls</a>
       <header className="top-bar">
         <div className="brand">
           <svg className="brand-mark" viewBox="0 0 50 50" fill="none" aria-hidden="true">
@@ -274,7 +396,7 @@ export function MissionControl() {
         </div>
       </header>
 
-      <section className="scenario-strip" aria-label="Scenario clock and controls">
+      <section className="scenario-strip" id="mission-controls" tabIndex={-1} aria-label="Scenario clock and controls">
         <div className="scenario-identity">
           <span className="strip-label">SCENARIO</span>
           <strong>SILENT SHARD</strong>
@@ -287,11 +409,31 @@ export function MissionControl() {
           <div><span className="strip-label">SPEED</span><strong>{snapshot ? `${snapshot.clock.speed}×` : "—"}</strong></div>
         </div>
         <div className="scenario-controls">
-          <button type="button" onClick={() => void runControl("start")} disabled={!snapshot || running || busy !== null}>Start</button>
-          <button type="button" onClick={() => void runControl("pause")} disabled={!snapshot || !running || busy !== null}>Pause</button>
-          <button type="button" onClick={() => void runControl("reset")} disabled={!snapshot || busy !== null}>Reset</button>
+          <button type="button" onClick={() => void runControl("start")} disabled={!snapshot || running || busy !== null || presenter.active}>Start</button>
+          <button type="button" onClick={() => void runControl("pause")} disabled={!snapshot || !running || busy !== null || presenter.active}>Pause</button>
+          <button type="button" onClick={() => void runControl("reset")} disabled={!snapshot || busy !== null || presenter.active}>Reset</button>
         </div>
       </section>
+
+      <section className="presenter-panel" aria-label="Presenter mode">
+        <div className="presenter-heading"><span>PRESENTER MODE</span><strong aria-live="polite">{presenter.active ? presenterPhases[presenter.phase].name : "READY"}</strong></div>
+        {cuesEnabled ? <p className="presenter-cue">{presenter.active ? presenterPhases[presenter.phase].cue : "One click resets the seeded scenario and starts a guided replay."}</p> : null}
+        <div className="presenter-actions">
+          {!presenter.active ? <button type="button" onClick={() => void startPresenter()} disabled={!snapshot || busy !== null || !connected}>Run demo</button> : <>
+            <button type="button" onClick={() => void pausePresenter()} disabled={presenter.paused || busy !== null || !connected}>Pause demo</button>
+            <button type="button" onClick={() => void resumePresenter()} disabled={!presenter.paused || presenter.phase === 6 || busy !== null || !connected}>Resume</button>
+            <button type="button" onClick={() => void startPresenter()} disabled={busy !== null || !connected}>Restart</button>
+            <button type="button" onClick={() => void exitPresenter()} disabled={busy !== null}>Exit</button>
+          </>}
+          <button type="button" aria-pressed={cuesEnabled} onClick={() => setCuesEnabled(!cuesEnabled)}>Cues {cuesEnabled ? "on" : "off"}</button>
+          <button type="button" aria-pressed={!muted} onClick={toggleMute}>{muted ? "Sound muted" : "Sound on"}</button>
+        </div>
+      </section>
+      {connectionState !== "live" ? <div className={`connection-banner state-${connectionState}`} role="status" aria-live="polite">
+        <strong>{connectionState === "loading" ? "LOADING GROUND SNAPSHOT" : connectionState === "disconnected" ? "API DISCONNECTED · LAST VALID SNAPSHOT HELD" : "API ERROR · RETRYING"}</strong>
+        <span>{errorMessage ?? "Connecting to the mission API."}</span>
+        <button type="button" onClick={() => setRetryToken((token) => token + 1)}>Retry now</button>
+      </div> : null}
 
       <div className="main-grid">
         <aside className="object-rail" aria-label="Scenario objects">
@@ -327,7 +469,7 @@ export function MissionControl() {
         />
 
         <div className="center-stack">
-          <section className={`viewport ${stale ? "is-stale" : ""}`} data-stale={stale} data-marker-source="tracks" aria-label="3D Earth and estimated ground tracks">
+          <section className={`viewport ${stale || !connected ? "is-stale" : ""}`} data-stale={stale || !connected} data-marker-source="tracks" aria-label="3D Earth and estimated ground tracks">
             <GlobeScene objects={objects} tracks={tracks} selectedId={selectedId} evaluationOverlay={selectedEvaluationOverlay} focusEvent={selectedConjunctionDetail ?? undefined} />
             <span className="latitude-label north">90° N</span>
             <span className="latitude-label south">90° S</span>
@@ -338,7 +480,8 @@ export function MissionControl() {
                 <strong>TCA +{selectedConjunctionDetail.summary.seconds_to_tca.toFixed(1)} SIM S · MISS {selectedConjunctionDetail.summary.miss_distance_km.toFixed(1)} KM</strong>
               </div>
             ) : null}
-            {stale ? <div className="stale-banner">GROUND DATA STALE <strong>{Math.floor(link?.data_age_sim_s ?? 0)} SIM S OLD</strong></div> : null}
+            {stale || !connected ? <div className="stale-banner">{!connected ? "GROUND LINK UNAVAILABLE" : "GROUND DATA STALE"} <strong>{Math.floor(link?.data_age_sim_s ?? 0)} SIM S OLD</strong></div> : null}
+            {link?.state === "RECOVERING" ? <div className="recovery-banner">RECOVERING · {link.queue_depth} BUFFERED OBSERVATIONS</div> : null}
             <div className="reticle left" aria-hidden="true" />
             <div className="reticle right" aria-hidden="true" />
           </section>
@@ -347,10 +490,10 @@ export function MissionControl() {
             <div className="comm-topline">
               <div className="comm-state"><span>COMMUNICATION LINK</span><strong aria-live="polite">{linkState}</strong></div>
               <div className="comm-controls" aria-label="Link controls">
-                <button type="button" aria-pressed={linkState === "UP"} disabled={!snapshot || busy !== null} onClick={() => void runLinkControl("normal")}>Normal</button>
-                <button type="button" aria-pressed={linkState === "DEGRADED"} disabled={!snapshot || busy !== null} onClick={() => void runLinkControl("degraded")}>Degraded</button>
-                <button type="button" aria-pressed={linkState === "DOWN"} disabled={!snapshot || busy !== null} onClick={() => void runLinkControl("outage")}>Outage</button>
-                <button type="button" aria-pressed={linkState === "RECOVERING"} disabled={!snapshot || busy !== null} onClick={() => void runLinkControl("recovery")}>Recovery</button>
+                <button type="button" aria-pressed={linkState === "UP"} disabled={!snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("normal")}>Normal</button>
+                <button type="button" aria-pressed={linkState === "DEGRADED"} disabled={!snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("degraded")}>Degraded</button>
+                <button type="button" aria-pressed={linkState === "DOWN"} disabled={!snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("outage")}>Outage</button>
+                <button type="button" aria-pressed={linkState === "RECOVERING"} disabled={!snapshot || busy !== null || presenter.active} onClick={() => void runLinkControl("recovery")}>Recovery</button>
               </div>
             </div>
             <div className="comm-metrics">
@@ -409,11 +552,11 @@ export function MissionControl() {
 
           <section className="panel-section evaluation-section">
             <h2>EVALUATION ONLY</h2>
-            <button type="button" className="evaluation-toggle" aria-pressed={evaluationEnabled} onClick={() => {
+            <button type="button" className="evaluation-toggle" disabled={process.env.NEXT_PUBLIC_EVALUATION_MODE === "false"} aria-pressed={evaluationEnabled} onClick={() => {
               setEvaluationEnabled((enabled) => !enabled);
               setEvaluation(null);
               setMissionEvidence(null);
-            }}>{evaluationEnabled ? "Hide overlays" : "Show measurement + truth"}</button>
+            }}>{process.env.NEXT_PUBLIC_EVALUATION_MODE === "false" ? "Evaluation disabled" : evaluationEnabled ? "Hide overlays" : "Show measurement + truth"}</button>
             {evaluationEnabled ? (
               <div className="evaluation-metrics">
                 <div className="detail-row"><span>RAW RMSE</span><strong>{evaluation?.metrics.raw_position_rmse_km == null ? "—" : `${evaluation.metrics.raw_position_rmse_km.toFixed(2)} km`}</strong></div>
@@ -425,7 +568,7 @@ export function MissionControl() {
 
           <section className="panel-section link-section">
             <h2>API STATUS</h2>
-            <p className={`link-state ${connected ? "connected" : "offline"}`} aria-live="polite"><span className="status-dot" />{connected ? "CONNECTED" : "AWAITING API"}</p>
+            <p className={`link-state ${connected ? "connected" : "offline"}`} aria-live="polite"><span className="status-dot" />{connected ? link?.state === "RECOVERING" ? "RESYNCHRONIZING" : "CONNECTED" : connectionState === "loading" ? "CONNECTING" : "DISCONNECTED"}</p>
           </section>
         </aside>
       </div>

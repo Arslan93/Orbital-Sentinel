@@ -21,6 +21,11 @@ def metrics_csv(evidence: MissionEvidence) -> str:
         ("communication_delay_mean", comm.delay_mean_ms, "ms"),
         ("communication_delay_p50", comm.delay_p50_ms, "ms"),
         ("communication_delay_p95", comm.delay_p95_ms, "ms"),
+        ("communication_transport_p50", comm.transport_p50_ms, "ms"),
+        ("communication_transport_p95", comm.transport_p95_ms, "ms"),
+        ("communication_recovery_age_p50", comm.recovery_age_p50_ms, "ms"),
+        ("communication_recovery_age_p95", comm.recovery_age_p95_ms, "ms"),
+        ("communication_outage_duration", comm.last_outage_duration_s, "s"),
         ("communication_peak_queue", comm.peak_queue_depth, "observations"),
         ("communication_recovery_duration", comm.last_recovery_duration_s, "s"),
         ("communication_delivered", comm.delivered, "observations"),
@@ -95,7 +100,9 @@ p{{margin:5px 0;line-height:1.3}}.meta{{color:#526b78}}table{{width:100%;border-
 <p>Nominal / guarded miss: {event.miss_distance_km:.3f} / {event.guarded_miss_distance_km:.3f} km</p>
 <p>Relative speed: {event.relative_speed_km_s:.4f} km/s</p><p>Combined position σ: {event.combined_position_sigma_km:.3f} km</p></div></section>
 <section><h2>Debris size evidence</h2><p>{value(size_text)}</p></section>
-<section><h2>Communication and tracking</h2><div class="grid"><p>Delay mean / p50 / p95: {value(comm.delay_mean_ms)} / {value(comm.delay_p50_ms)} / {value(comm.delay_p95_ms)} ms</p>
+<section><h2>Communication and tracking</h2><div class="grid"><p>Observation-to-ground age mean / p50 / p95: {value(comm.delay_mean_ms)} / {value(comm.delay_p50_ms)} / {value(comm.delay_p95_ms)} ms</p>
+<p>Transport p50 / p95: {value(comm.transport_p50_ms)} / {value(comm.transport_p95_ms)} ms; recovery age p50 / p95: {value(comm.recovery_age_p50_ms)} / {value(comm.recovery_age_p95_ms)} ms</p>
+<p>Last outage: {value(comm.last_outage_duration_s)} s (wall clock)</p>
 <p>Peak queue: {comm.peak_queue_depth}; recovery: {value(comm.last_recovery_duration_s)} s</p>
 <p>Delivered / dropped / duplicates: {comm.delivered} / {comm.dropped} / {comm.duplicates}</p>
 <p>Tracks confirmed / coasting / lost: {track.confirmed} / {track.coasting} / {track.lost}</p>

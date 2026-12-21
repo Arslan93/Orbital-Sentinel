@@ -97,6 +97,7 @@ function RelativeDistanceChart({ detail }: { detail: ConjunctionDetail }) {
         <circle cx={tcaX} cy={Math.max(10, Math.min(79, tcaY))} r="4" fill="#ffb65d" />
       </svg>
       <div className="distance-chart-axis"><span>NOW</span><span>TCA +{detail.summary.seconds_to_tca.toFixed(1)} S</span><span>+{horizon.toFixed(0)} S</span></div>
+      <p className="chart-summary">Predicted closest approach in {detail.summary.seconds_to_tca.toFixed(1)} simulated seconds at {detail.summary.miss_distance_km.toFixed(2)} km. Chart range {min.toFixed(1)} to {max.toFixed(1)} km.</p>
     </div>
   );
 }

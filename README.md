@@ -1,6 +1,6 @@
 # Orbital Sentinel
 
-PS-02 Orbital Sentinel is a web-based mission-control prototype. Milestone 6 adds delivered-signal debris size estimation, a Mission Evidence dashboard and printable incident reporting to the calibrated **Silent Shard** encounter.
+PS-02 Orbital Sentinel is a web-based mission-control prototype. Milestone 7 adds a guided presenter replay, explicit connection states, accessibility improvements and separate-host deployment packaging to the calibrated **Silent Shard** encounter.
 
 ## Current scenario
 
@@ -65,7 +65,7 @@ Debris have private simulator diameter and reflectivity. The calibrated SHARD-09
 
 For each delivered sample, inversion uses assumed reflectivity **0.2–0.8** and ±2σ bounds on signal and measured range. Lower and upper diameter endpoints are obtained by using low signal/range with high reflectivity, and high signal/range with low reflectivity. The combined interval uses the **median lower endpoint and median upper endpoint**, making a single extreme sample unable to dominate a multi-sample estimate. This is a conservative demonstration range under the stated reflectivity and noise assumptions, not a measured physical diameter. At scenario time 00:01:00, SHARD-09 has **3** delivered size samples and an estimated **0.5002–1.1764 m** interval (width **0.6762 m**), covering the hidden 0.8 m truth. Only `/api/evaluation` or mission evidence with `include_evaluation=true` can reveal true diameter, reflectivity and coverage.
 
-Mission Evidence combines track counts and accepted/rejected samples, uncertainty history from accepted track entries, link mean/p50/p95 **end-to-end wall delay** (including buffering), peak retained onboard queue after dispatch, last recovery duration, size intervals and conjunction counts. End-to-end delay is the wall-equivalent difference between delivery scenario time and the observation tick time, measured in milliseconds; it includes link latency, outage and backlog waiting. Evaluation mode additionally provides raw/filtered RMSE and improvement, size interval coverage, TCA/miss errors and detection lead. With evaluation mode off, mission and incident exports omit evaluation data.
+Mission Evidence combines track counts and accepted/rejected samples, uncertainty history from accepted track entries, **observation-to-ground wall age** mean/p50/p95, transport p50/p95, recovery age p50/p95, last outage duration, peak retained onboard queue, last recovery duration, size intervals and conjunction counts. Observation age uses the exact observed tick time projected onto the monotonic wall clock and the actual ground-ingestion time, including polling, outage and recovery waits. Transport delay measures transmit-to-accept time. Recovery age includes only packets sent in `RECOVERING`. Outage duration is wall time from `DOWN` until the next link transition. A **0 ms transport p50** is valid for the configured zero-latency emulator baseline and makes no claim about physical satellite latency. During a paused-clock drain, wall age continues to grow while simulation time does not. Evaluation mode additionally provides raw/filtered RMSE and improvement, size interval coverage, TCA/miss errors and detection lead. With evaluation mode off, mission and incident exports omit evaluation data.
 
 The incident report is a printable HTML page with prediction, size assumptions, communication, tracking, thresholds, revisions and disclaimers. JSON incident evidence and CSV mission metrics are downloadable. Default report and exports contain no simulator truth or evaluation metrics. No size estimate influences conjunction severity, and no maneuver command is available.
 
@@ -89,8 +89,12 @@ services/api/              FastAPI and NumPy
   app/reporting.py         Printable incident HTML and CSV metrics export
   app/conjunction.py       Track-only geometry, covariance, bands and event lifecycle
   app/main.py              Ground-facing API routes
+  app/settings.py          Validated environment configuration
   tests/                   Determinism, separation, clock, link and API tests
 docs/design/               First-screen visual concept
+scripts/                   Local development, verification and HTTP benchmarks
+compose.yaml                Local two-service container stack
+.github/workflows/verify.yml CI backend and frontend checks
 AGENTS.md                  Architecture and contribution rules
 ```
 
@@ -99,6 +103,7 @@ AGENTS.md                  Architecture and contribution rules
 | Method | Path | Result |
 | --- | --- | --- |
 | `GET` | `/api/scenario` | Scenario, clock, ground observations, link status and track summaries |
+| `GET` | `/healthz`, `/readyz` | Liveness and initialized-pipeline readiness |
 | `POST` | `/api/scenario/start` | Resume the clock and return a ground snapshot |
 | `POST` | `/api/scenario/pause` | Pause the clock and return a ground snapshot |
 | `POST` | `/api/scenario/reset` | Reset scenario and communication state; return a paused epoch snapshot |
@@ -162,8 +167,55 @@ cd apps/web && npm run typecheck && npm run build
 
 Browser QA should cover all ten markers and list entries, category styles, object selection, clock and scenario controls, all four link modes, track lifecycle, alert ordering/selection/acknowledgement, pair focus, TCA marker and distance chart, uncertainty and stale effects during outage/recovery, evaluation overlays and RMSE, desktop/mobile layout, overflow and console errors. The backend test extra uses `httpx2` so Starlette's TestClient follows its supported path without a deprecation warning.
 
-## Later milestones
+## Presenter replay
 
-Maneuver execution, WebSockets and persistence remain future work. SQLite/PostgreSQL storage and shadcn/ui can be introduced when the relevant workflows are built.
+**Run demo** resets the scenario, link, tracker, size evidence and alerts through existing control routes, then starts the clock. The browser advances through Track acquisition (0–120 simulated seconds), Degraded link (120–210), Outage (210–300), Store-and-forward recovery (from 300 until the queue drains and at least 390 seconds), Risk escalation, Critical encounter, then an evidence hold pinned to **570 simulated seconds** (00:09:30 UTC). Phase boundaries are triggered by the current server clock at the next browser poll; exact wall transition instants can vary with polling and network scheduling. The existing Start route accepts optional `stop_at_sim_s=570`; the server clock caps itself before further observations or contact timestamps are ingested. The calibrated 600-second true TCA and all risk thresholds are unchanged. The run takes about 19 seconds at the default 30× time scale.
+
+Pause, Resume, Restart and Exit operate on the same scenario APIs; Exit pauses and returns control to the ordinary dashboard. Narration cues are optional on-screen text. Sound is **muted by default**; the first Critical event can play one short, low-volume tone if unmuted. Its brief border effect obeys `prefers-reduced-motion`. Presenter controls are native buttons. The skip link, focus outlines, textual risk bands, stale labels and textual chart summaries support keyboard and non-colour use. The browser preserves its last valid ground snapshot during disconnection and retries every second; a complete scenario, communication event, configuration and mission-evidence refresh restores the live state. A failed companion response is shown as an error while retaining the last successful data.
+
+## Configuration and deployment
+
+Copy `.env.example` to `.env` for Docker Compose. The API reads `SCENARIO_SEED` (default `2402`), `SCENARIO_OBJECT_COUNT` (`10` or `50`), `SCENARIO_TIME_SCALE` (default `30` simulated seconds per wall second), `CORS_ORIGINS` (comma-separated explicit frontend origins), `EVALUATION_MODE` (`true` or `false`) and `LOG_LEVEL`. `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_EVALUATION_MODE` are **frontend build-time** variables. Set the first to the public HTTPS API origin before building a separately hosted frontend. Set both evaluation switches to `false` for a public demo that must not expose simulator truth. The API rejects direct evaluation routes and opt-in evaluation exports with structured `403` errors when disabled. All API errors use an `error` object with a code and message; request validation also includes field paths. The browser-facing API URL and CORS origins must match the deployed hosts exactly.
+
+```bash
+./scripts/dev.sh
+./scripts/test.sh
+./scripts/verify.sh                 # requires a running API on :8000
+python3 scripts/benchmark.py --url http://127.0.0.1:8000 --samples 30 --objects 10
+python3 scripts/stability.py --url http://127.0.0.1:8000 --minutes 15
+docker compose up --build
+```
+
+For the stress preset, start a separate API with `SCENARIO_OBJECT_COUNT=50`, then run the benchmark with `--objects 50`. It keeps `SAT-01` and `SHARD-09` plus 48 ordinary debris objects; the standard run remains ten objects. The stress preset validates count and rendering capacity, not scientific scaling accuracy. `/healthz` reports process liveness; `/readyz` reports initialized mission-pipeline readiness. Docker builds the API from Python 3.12 and the frontend from Node 22 with Next.js standalone output. The Compose stack is for local verification; separate production hosts should build the two Dockerfiles independently, assign public HTTPS origins, configure CORS, and probe `/readyz`. The simulator, queues and alert history are currently **in memory per API process**: deploy one API replica, or add shared state before horizontal scaling. Restarting the API starts a fresh scenario.
+
+### Offline/local fallback
+
+No external telemetry, database or map service is required at runtime. Earth textures are bundled locally. Without Docker, install Python 3.11+, Node 20+ and dependencies as in **Start locally**, then run the two processes or `./scripts/dev.sh`. If the API is unavailable, the dashboard keeps its last valid snapshot and labels it disconnected; after an API restart, use **Run demo** or **Reset** for a reproducible epoch. A fresh browser load still needs the local API to populate the dashboard.
+
+## Verification and known limits
+
+`./scripts/test.sh` runs backend tests, frontend type checking and a production build; `.github/workflows/verify.yml` repeats those checks on push and pull request. Browser acceptance covers all presenter phases, three consecutive replays, manual pause/resume/restart/exit, normal/degraded/outage/recovery states, desktop/mobile overflow, keyboard navigation, reduced-motion CSS and A4 incident print layout. HTTP benchmarks report snapshot mean/p50/p95/max latency; the 15-minute stability script checks both readiness and snapshots every two seconds. See the final evidence table below for results from the current machine.
+
+| Check | Reproduction | Result |
+| --- | --- | --- |
+| Backend | `.venv/bin/python -m pytest -q services/api/tests` | 48 passed, 0 pytest warnings |
+| Frontend | `cd apps/web && npm run typecheck && npm run build` | Both passed; 4 static routes generated |
+| CI-equivalent local | `API_URL=http://127.0.0.1:8010 ./scripts/verify.sh` | Passed; 20 standard snapshot requests: mean 3.78 ms, p50 3.29 ms, p95 4.66 ms, max 13.68 ms |
+| Standard globe | Chrome desktop and 390 px mobile, 10 objects | All 10 listed and rendered; about 100 FPS on the QA machine; no horizontal overflow |
+| Stress snapshot | 50-object API, 30 requests | Mean 7.10 ms, p50 4.57 ms, p95 5.03 ms, max 79.63 ms |
+| Stress globe | Chrome desktop and 390 px mobile, 50 objects | All 50 listed and rendered; about 99–100 FPS on the QA machine; no horizontal overflow |
+| Stability | `python3 scripts/stability.py --minutes 15` | Two 900.01 s runs: 448/450 cycles, 896/900 requests, 0 failures in each |
+| Presenter | Run demo, then Restart twice | 3/3 reached Critical, UP link and evidence hold at 00:09:30 UTC |
+| Reconnection | Stop and restart local API container | Last valid ten-object Critical view held; fresh API snapshot and evidence automatically restored |
+| Keyboard and print | Tab/Enter skip navigation; Chrome A4 print preview | Skip link focused the controls; report preview had 2 readable pages |
+| Docker | `docker compose up --build` | API healthy, web serving HTTP 200, evaluation endpoint HTTP 403 in public-demo configuration |
+
+Measured on the local Chrome/Colima QA machine on 21 December 2026. Browser FPS and HTTP latency depend on hardware, concurrent work and polling cadence; they are observations, not service-level guarantees. In the third presenter replay, observation-to-ground age mean/p50/p95 was **1030.84/254.04/3254.51 ms**; transport p50/p95 was **0.00/999.55 ms**; recovery age p50/p95 was **2253.91/4254.52 ms**. The outage lasted **2.99 wall seconds**, recovery took **3.99 wall seconds**, and peak queue depth was **37**. A 0 ms transport median reflects the normal preset's configured zero-latency baseline; observation age and outage duration are reported separately so it cannot be mistaken for end-to-end communication time.
+
+The orbital motion, optical response and risk labels are **synthetic demonstrations**, not operational navigation or collision probabilities. No maneuver execution exists. Browser polling rather than WebSockets means link-phase wall timing and alert presentation can vary by one poll. Raw observations and all scenario state are volatile. The 50-object preset raises CPU and WebGL load; benchmark it on the intended presentation device. SQLite/PostgreSQL persistence, multi-replica coordination, authentication and operational alerting remain future work.
+
+## Licence
+
+No open-source licence has been selected by the repository owner. Until one is added, the repository is **not licensed for third-party reuse**. Choose a licence before inviting external reuse or contributions. Earth textures remain credited to the Three.js examples below.
 
 Earth textures: [day](https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg) and [night lights](https://threejs.org/examples/textures/planets/earth_lights_2048.png) from the Three.js examples. Visual reference: [`docs/design/mission-control-concept.png`](docs/design/mission-control-concept.png).
