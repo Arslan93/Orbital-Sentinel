@@ -1,0 +1,169 @@
+# Orbital Sentinel
+
+PS-02 Orbital Sentinel is a web-based mission-control prototype. Milestone 6 adds delivered-signal debris size estimation, a Mission Evidence dashboard and printable incident reporting to the calibrated **Silent Shard** encounter.
+
+## Current scenario
+
+The scenario contains exactly ten objects: protected satellite `SAT-01`, ordinary debris `DEB-01` through `DEB-08`, and hazardous debris `SHARD-09`. The default seed is `2402` and the fixed scenario epoch is `2030-01-01T00:00:00Z`. The simulator starts running at 30 simulated seconds per real second. It produces one deterministic noisy observation per object every 30 simulated seconds.
+
+Reset returns the clock to the epoch and pauses. Start resumes from the paused scenario time; Pause freezes it. SAT-01 and the ordinary debris follow simplified circular paths. SHARD-09 follows a synthetic relative flyby anchored to SAT-01: `v_rel = (0.2, 0, 0) km/s`, `missVector = (0, 1, 0) km`, and `r₀ = missVector − v_rel × 600 s = (−120, 1, 0) km`. The miss vector is perpendicular to relative velocity, so truth reaches its unique 1.0 km minimum at **2030-01-01 00:10:00 UTC**, strictly inside the 900-second horizon. This is a calibrated demonstration trajectory, not a physical orbit model. “Hazardous” controls styling only; it does not enter severity calculations.
+
+All positions use **kilometres**, all velocities use **kilometres per second**, and timestamps are timezone-aware **UTC**. The browser plots Kalman track estimates derived from ground-ingested observations. Orbit truth and orbital parameters stay inside the backend simulator and are absent from public responses.
+
+## Communication architecture
+
+```text
+private simulator truth → noisy observations → sequence-numbered onboard queue
+→ seeded link emulator → validating and deduplicating ground ingestion
+→ ground-only Kalman tracker → track-only conjunction service
+→ ground snapshot API → browser
+                         ↘ separate evaluation-only truth comparison
+```
+
+The frontend receives only **ground-ingested** observations and estimates produced from them. During an outage, the onboard queue fills, the last ground observations age, and tracks predict forward with growing uncertainty. In recovery, the backlog drains at `recovery_rate_per_s` observations per wall-clock second; the link returns to `UP` when both the queue and in-flight packets are empty. A full queue evicts its oldest observation and increments `dropped`. Ground ingestion validates the wire envelope and canonical observation ID, rejects duplicates, and keeps the newest sample for each object.
+
+Link states are `UP`, `DEGRADED`, `DOWN` and `RECOVERING`. Dashboard controls select normal, degraded, outage and recovery. The degraded preset applies at least 500 ms latency, 100 ms jitter and 30% loss. Normal and recovery use the configured link values. Link randomness comes from the scenario seed and packet sequence number. Reset clears queue, in-flight packets, events and metrics, restores default configuration, then passes the epoch's ten observations through the normal link as a fresh baseline.
+
+## Kalman tracking
+
+`GroundIngestion` hands only validated, deduplicated observations to `TrackManager`. The tracker module has no simulator import or truth access. Each object has a six-element state `x = [position_km(3), velocity_km_s(3)]` and a 6×6 covariance `P`. Updates use the observation's `observed_at_utc`, not receive time. Late buffered observations trigger a deterministic per-object replay in observation-time and sequence-number order.
+
+For simulated time step `Δt`, the constant-velocity prediction uses:
+
+```text
+F = [[I, Δt I], [0, I]]
+x⁻ = F x,  P⁻ = F P Fᵀ + Q
+Q = σₐ² [[Δt⁴/4 I, Δt³/2 I], [Δt³/2 I, Δt² I]]
+σₐ = 0.01 km/s²
+```
+
+The six-component measurement is position and velocity, with `H = I₆` and `R = diag(σposition² × 3, σvelocity² × 3)` from each observation. The update uses residual `y = z − Hx⁻`, innovation `S = HP⁻Hᵀ + R`, gain `K = P⁻HᵀS⁻¹`, `x = x⁻ + Ky`, and Joseph covariance `P = (I−KH)P⁻(I−KH)ᵀ + KRKᵀ`. Measurements with `NIS = yᵀS⁻¹y > 24` are rejected with a recorded reason. Nonfinite states, measurements and covariances, asymmetric covariances and materially negative eigenvalues are rejected.
+
+A track is `TENTATIVE` for its first two accepted samples, `CONFIRMED` from the third, `COASTING` when the last accepted observation is more than 60 simulated seconds old, and `LOST` after 180 simulated seconds. Current estimates predict to scenario time without altering the committed observation-time filter state. The globe renders these estimates; its selected 2σ spatial envelope is enlarged for visibility (×8 with display limits), while telemetry gives the physical position and velocity σ, age, residual, NIS and accepted/rejected counts.
+
+Outside the simulator, only `TruthEvaluator` accesses truth, through the explicit `/api/evaluation` endpoint. The optional dashboard overlay shows the last raw ground measurement and current simulator truth for the selected object; the two overlays can have different timestamps during an outage. Evaluation compares raw and filtered positions against truth at each accepted observation time and reports both position RMSE values. Regular scenario, track and link responses contain no truth.
+
+## Conjunction prediction and risk semantics
+
+The conjunction service consumes only current `TrackSummary` estimates, covariance and object kind metadata. It never reads simulator truth or raw observations. It considers protected-satellite/debris pairs only after **both** tracks have at least three accepted samples. For each pair, it samples constant-velocity relative distance every 30 simulated seconds over the configurable 900-second future horizon. A half-step travel margin prevents a fast crossing from slipping between coarse samples. A pair is screened out when its refined **nominal future miss** exceeds the configurable **30 km broad screen**, regardless of uncertainty or hazardous styling.
+
+For a screened pair, relative position `r = p_debris − p_protected` and relative velocity `v = v_debris − v_protected` give analytical `t_TCA = clamp(−r·v / (v·v), 0, horizon)`; zero relative speed gives `t_TCA = 0`. Miss distance is `||r + v t_TCA||`, and relative speed is `||v||`. Each 6×6 covariance is propagated to TCA with `F P Fᵀ + Q`. The **forecast** acceleration sigma is configurable and defaults to `0.00001 km/s²`, reflecting the synthetic near-constant-relative-velocity flyby; the Kalman track update retains its existing `0.01 km/s²` process model. Their position blocks are added as `Σ = P_protected,position + P_debris,position`. The largest-axis one-sigma radius is `σ = sqrt(λmax(Σ))`; normalized miss is `sqrt(r_TCAᵀ Σ_regularized⁻¹ r_TCA)`. Singular covariances use a small positive eigenvalue floor for a finite diagnostic result.
+
+**Risk is a configurable demonstration band, not an operational collision probability.** The uncertainty allowance is `min(2σ, 2 km)` by default; guarded miss is `max(0, nominal miss − allowance)`. Capping the allowance prevents a large long-horizon covariance from turning a far nominal miss into an urgent alert. After the hard 30 km nominal screen, default bands are: **CRITICAL** when guarded miss ≤5 km *and* TCA lead ≤120 simulated seconds; **HIGH** when guarded miss ≤15 km *and* lead ≤330 seconds; **MEDIUM / warning** when guarded miss ≤20 km; otherwise **LOW**. Thresholds, lead gates, forecast noise and allowance cap are configurable through `/api/conjunctions/config` and displayed in the UI. Normalized miss is diagnostic only.
+
+With seed `2402`, normal link and 30-second assessment cadence, the first confirmed assessment is **MEDIUM at 00:01:00**, then **HIGH at 00:05:00**, then **CRITICAL at 00:08:30**. With continuous assessment, the critical lead gate is crossed at about 00:08:16. At first detection, the estimated TCA is 00:10:36.515516 UTC, predicted miss is 11.6321 km, relative speed is 0.199176 km/s and combined TCA position σ is 9.6030 km. Evaluation-only truth gives a TCA error of 36.515516 s, miss error of 10.6321 km and true detection lead of 540 s. By 00:08:30, predicted TCA error has fallen to 4.793127 s and miss error to 3.4425 km. These are noisy demonstration estimates, not flight-quality predictions.
+
+A deterministic outage example begins at 00:04:30. After 120 simulated seconds of lost contact, the queue holds 40 observations, the input is visibly stale and the band is HIGH because the lead gate has been crossed. The full propagated combined σ rises to 544.3 km; the guarded-miss allowance remains capped at 2 km. Draining the backlog returns the link to UP, clears the stale flag and reduces σ to 4.27 km while keeping the event ID and revision history.
+
+Event IDs are stable per pair. New events are `OPEN`, become `MONITORING` on subsequent assessment, and can be `ACKNOWLEDGED`. A severity increase reopens an acknowledged alert. `CLEARED` means the pair no longer passes the demo screen; `PASSED` means a fresh pair left the screen after its predicted encounter and grace period. Band revisions and state transitions are retained in event history without duplicating the event. Reset clears events, revisions, configuration changes and acknowledgements, restoring deterministic defaults.
+
+The optional evaluation endpoint alone compares the prediction with simulator truth. It reports TCA error, miss-distance error and truth detection lead time **only when a true minimum is inside the configured horizon**. If the truth minimum falls on a horizon boundary, those errors are `null` and the boundary condition is explicit. The calibrated seeded pair has an interior minimum at first detection. No maneuver execution is provided.
+
+## Debris size and mission evidence
+
+Debris have private simulator diameter and reflectivity. The calibrated SHARD-09 truth is **0.8 m** diameter and **0.35** reflectivity. The synthetic normalized optical signal is `signal = 10,000 × reflectivity × diameter_m² / range_km²`. Each debris observation carries a nonnegative noisy signal, its positive signal sigma, a noisy measured range from SAT-01 and range sigma. Signal noise is seeded by scenario seed, object index and observation tick. The signal and range travel through the same onboard queue, link and validating ground ingestion as position measurements. The estimator receives only accepted ground envelopes; it has no simulator or truth import.
+
+For each delivered sample, inversion uses assumed reflectivity **0.2–0.8** and ±2σ bounds on signal and measured range. Lower and upper diameter endpoints are obtained by using low signal/range with high reflectivity, and high signal/range with low reflectivity. The combined interval uses the **median lower endpoint and median upper endpoint**, making a single extreme sample unable to dominate a multi-sample estimate. This is a conservative demonstration range under the stated reflectivity and noise assumptions, not a measured physical diameter. At scenario time 00:01:00, SHARD-09 has **3** delivered size samples and an estimated **0.5002–1.1764 m** interval (width **0.6762 m**), covering the hidden 0.8 m truth. Only `/api/evaluation` or mission evidence with `include_evaluation=true` can reveal true diameter, reflectivity and coverage.
+
+Mission Evidence combines track counts and accepted/rejected samples, uncertainty history from accepted track entries, link mean/p50/p95 **end-to-end wall delay** (including buffering), peak retained onboard queue after dispatch, last recovery duration, size intervals and conjunction counts. End-to-end delay is the wall-equivalent difference between delivery scenario time and the observation tick time, measured in milliseconds; it includes link latency, outage and backlog waiting. Evaluation mode additionally provides raw/filtered RMSE and improvement, size interval coverage, TCA/miss errors and detection lead. With evaluation mode off, mission and incident exports omit evaluation data.
+
+The incident report is a printable HTML page with prediction, size assumptions, communication, tracking, thresholds, revisions and disclaimers. JSON incident evidence and CSV mission metrics are downloadable. Default report and exports contain no simulator truth or evaluation metrics. No size estimate influences conjunction severity, and no maneuver command is available.
+
+## Repository
+
+```text
+apps/web/                  Next.js, React, TypeScript, Tailwind CSS, Three.js
+  app/                     App Router page, layout, global styles
+  components/              Mission-control UI, communication panel and 3D globe
+  components/conjunction-alerts.tsx  Alert rail, evidence and relative-distance chart
+  lib/scenario.ts           Typed client contract and API calls
+  lib/observation.ts        Milestone 1 compatibility client
+  public/textures/         Local Earth textures
+services/api/              FastAPI and NumPy
+  app/models.py            Typed scenario, observation and link contracts
+  app/simulation.py        Seeded scenario, private truth, clock and noisy observations
+  app/communication.py     Onboard queue, link emulator and ground ingestion
+  app/tracker.py           Ground-only Kalman filter, lifecycle and history
+  app/evaluation.py        Evaluation-only truth, coverage and RMSE calculations
+  app/size.py              Ground-only optical size inversion and robust combination
+  app/reporting.py         Printable incident HTML and CSV metrics export
+  app/conjunction.py       Track-only geometry, covariance, bands and event lifecycle
+  app/main.py              Ground-facing API routes
+  tests/                   Determinism, separation, clock, link and API tests
+docs/design/               First-screen visual concept
+AGENTS.md                  Architecture and contribution rules
+```
+
+## API
+
+| Method | Path | Result |
+| --- | --- | --- |
+| `GET` | `/api/scenario` | Scenario, clock, ground observations, link status and track summaries |
+| `POST` | `/api/scenario/start` | Resume the clock and return a ground snapshot |
+| `POST` | `/api/scenario/pause` | Pause the clock and return a ground snapshot |
+| `POST` | `/api/scenario/reset` | Reset scenario and communication state; return a paused epoch snapshot |
+| `GET` | `/api/observation` | Legacy `SAT-01` shape sourced from ground; `503` if unavailable |
+| `GET` | `/api/link/status` | State, configuration, queue, contact, age and counters |
+| `GET` | `/api/link/events` | Recent communication events (most recent 100 retained) |
+| `POST` | `/api/link/control` | Set `{"mode":"normal|degraded|outage|recovery"}`; return a ground snapshot |
+| `PUT` | `/api/link/config` | Replace link configuration; return status |
+| `GET` | `/api/tracks/metrics` | Track lifecycle and accepted/rejected totals |
+| `GET` | `/api/tracks/{object_id}/history` | Ordered accepted observation-time filter history |
+| `GET` | `/api/tracks/{object_id}/rejections` | NIS and numerical rejection reasons |
+| `GET` | `/api/evaluation` | Evaluation-only truth overlays, RMSE, size coverage and conjunction errors |
+| `GET` | `/api/conjunctions` | All event summaries, active first, ordered by severity and TCA |
+| `GET` / `PUT` | `/api/conjunctions/config` | Read or replace demo horizon and thresholds |
+| `GET` | `/api/conjunctions/metrics` | Active and lifecycle counts |
+| `GET` | `/api/conjunctions/{event_id}` | Pair geometry, TCA, covariance, reasons and distance curve |
+| `GET` | `/api/conjunctions/{event_id}/history` | Severity revisions and state transitions |
+| `POST` | `/api/conjunctions/{event_id}/ack` | Acknowledge an active event |
+| `GET` | `/api/sizes`, `/api/sizes/{object_id}` | Delivered-evidence debris size ranges |
+| `GET` | `/api/mission/evidence` | Tracking, link, size and conjunction summary; optional `include_evaluation=true` |
+| `GET` | `/api/mission/metrics.csv` | CSV metrics export; optional evaluation fields |
+| `GET` | `/api/incidents/{event_id}/evidence.json` | JSON incident evidence and revisions |
+| `GET` | `/api/incidents/{event_id}/report` | Printable HTML incident report |
+
+`PUT /api/link/config` accepts the complete JSON configuration below (defaults shown):
+
+```json
+{"latency_ms":0,"jitter_ms":0,"packet_loss_rate":0,"duplicate_rate":0,"recovery_rate_per_s":20,"max_queue_size":500}
+```
+
+Loss and duplicate rates are fractions from 0 to 1. Latency and jitter are wall-clock milliseconds. Recovery rate is observations per wall-clock second. The snapshot has typed `Scenario`, `SpaceObject`, `SimulationClock`, `Observation`, measured `StateVector`, `LinkStatus`, `TrackSummary` and active conjunction summaries. Its observations and tracks can contain fewer than ten entries when packets have not arrived. Sequence numbers and `observationId` belong to the internal wire envelope. The old `/api/observation` response keeps its original fields.
+
+## Start locally
+
+Use two terminals from the repository root. Python 3.11+ and Node.js 20+ are required.
+
+**Backend**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e './services/api[test]'
+.venv/bin/uvicorn app.main:app --app-dir services/api --reload --port 8000
+```
+
+**Frontend**
+
+```bash
+cd apps/web
+npm install
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000). The API and interactive docs are at [http://localhost:8000/api/scenario](http://localhost:8000/api/scenario) and [http://localhost:8000/docs](http://localhost:8000/docs). To use a different backend port, set `NEXT_PUBLIC_API_URL` before starting the frontend, for example `NEXT_PUBLIC_API_URL=http://localhost:8001 npm run dev`.
+
+## Checks
+
+```bash
+.venv/bin/python -m pytest -q services/api/tests
+cd apps/web && npm run typecheck && npm run build
+```
+
+Browser QA should cover all ten markers and list entries, category styles, object selection, clock and scenario controls, all four link modes, track lifecycle, alert ordering/selection/acknowledgement, pair focus, TCA marker and distance chart, uncertainty and stale effects during outage/recovery, evaluation overlays and RMSE, desktop/mobile layout, overflow and console errors. The backend test extra uses `httpx2` so Starlette's TestClient follows its supported path without a deprecation warning.
+
+## Later milestones
+
+Maneuver execution, WebSockets and persistence remain future work. SQLite/PostgreSQL storage and shadcn/ui can be introduced when the relevant workflows are built.
+
+Earth textures: [day](https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg) and [night lights](https://threejs.org/examples/textures/planets/earth_lights_2048.png) from the Three.js examples. Visual reference: [`docs/design/mission-control-concept.png`](docs/design/mission-control-concept.png).
