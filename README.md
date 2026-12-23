@@ -1,5 +1,7 @@
 # Orbital Sentinel
 
+New maintainers: start with the [technical handover](docs/TECHNICAL-HANDOVER.md) for architecture boundaries, security, operations, verification and release status.
+
 PS-02 Orbital Sentinel is a web-based mission-control prototype. Milestone 7 adds a guided presenter replay, explicit connection states, accessibility improvements and separate-host deployment packaging to the calibrated **Silent Shard** encounter.
 
 ## Current scenario
