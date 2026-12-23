@@ -32,6 +32,8 @@ Orbital Sentinel is a synthetic mission-control demonstration for the PS-02 hack
 
 The risk bands are configurable **demonstration labels**, not operational collision probabilities. Orbital paths, optical response and communication are synthetic; no maneuver execution is provided. A public deployment disables evaluation mode and excludes private truth from ordinary APIs and reports.
 
+The offline Docker Compose fallback was rebuilt and passed all 17 automated smoke checks locally on 23 December 2026. This does not substitute for the public HTTPS smoke test or desktop/mobile browser inspection on the deployed build.
+
 ## Setup
 
 See the [README](../README.md) for local Python/Node setup, Docker Compose, control-token configuration, deployment variables, test commands and the offline fallback. The API must run with exactly one replica because scenario state is in memory. Set the same server-only `DEMO_CONTROL_TOKEN` on both hosts; never place it in `NEXT_PUBLIC_*` or the client bundle.
