@@ -8,8 +8,11 @@ Orbital Sentinel is a synthetic mission-control demonstration for the PS-02 hack
 
 - [Architecture diagram](architecture.svg)
 - [Editable five-minute pitch deck](Orbital-Sentinel-Pitch-v0.1.0.pptx), with speaker notes
-- Desktop screenshot: pending public deployment capture
-- Mobile screenshot: pending public deployment capture
+- [Local presenter desktop screenshot](screenshots/local-presenter-desktop.png)
+- [Local outage desktop screenshot](screenshots/local-outage-desktop.png)
+- [Local Critical desktop screenshot](screenshots/local-critical-desktop.png)
+- [Local Critical mobile screenshot](screenshots/local-critical-mobile.png)
+- Public desktop and mobile screenshots: pending capture from the deployed build
 - Three-to-five-minute backup video: pending capture
 - Public frontend URL: pending personal-account deployment
 - Public API URL: pending personal-account deployment

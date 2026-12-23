@@ -236,6 +236,8 @@ Deploy the separate Next.js and FastAPI hosts under the owner's personal account
 
 The editable [seven-slide pitch deck](docs/Orbital-Sentinel-Pitch-v0.1.0.pptx) follows this sequence. Its orbit graphic is illustrative; show the live dashboard for product evidence.
 
+Local production-build captures: [desktop presenter](docs/screenshots/local-presenter-desktop.png), [outage](docs/screenshots/local-outage-desktop.png), [Critical](docs/screenshots/local-critical-desktop.png), and [mobile Critical](docs/screenshots/local-critical-mobile.png). Public deployment screenshots remain a release gate.
+
 ## Licence
 
 No open-source licence has been selected by the repository owner. Until one is added, the repository is **not licensed for third-party reuse**. Choose a licence before inviting external reuse or contributions. Earth textures remain credited to the Three.js examples below.
