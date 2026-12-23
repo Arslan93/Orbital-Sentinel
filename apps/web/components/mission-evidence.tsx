@@ -24,7 +24,9 @@ export function MissionEvidencePanel({ evidence, selectedId, eventId, evaluation
   const filtered = evaluation?.metrics.filtered_position_rmse_km;
   const conjunction = evaluation?.conjunctions.events.find((item) => item.event_id === eventId);
   return (
-    <section className="mission-evidence" aria-label="Mission Evidence">
+    <details className="mission-evidence">
+      <summary><span>MISSION EVIDENCE</span><strong>{eventId ? "INCIDENT READY" : "OPERATIONS"}</strong></summary>
+      <div className="evidence-drawer-body" aria-label="Mission Evidence">
       <div className="mission-evidence-heading">
         <div><span>OPERATIONS / AUDIT TRAIL</span><h2>MISSION EVIDENCE</h2></div>
         <div className="evidence-actions">
@@ -40,6 +42,7 @@ export function MissionEvidencePanel({ evidence, selectedId, eventId, evaluation
         <div className="evidence-block evaluation-block"><h3>EVALUATION {evaluationEnabled ? "ON" : "OFF"}</h3>{evaluationEnabled ? <><p>RAW / FILTERED RMSE <strong>{metric(raw, 2)} / {metric(filtered, 2)} KM</strong></p><p>RMSE IMPROVEMENT <strong>{raw != null && filtered != null ? metric(raw - filtered, 2) : "—"} KM</strong></p><p>SIZE INTERVAL COVERAGE <strong>{evaluation?.sizes?.coverage_fraction == null ? "—" : `${(evaluation.sizes.coverage_fraction * 100).toFixed(0)}%`}</strong></p><p>TCA / MISS ERROR <strong>{metric(conjunction?.tca_error_sim_s)} S / {metric(conjunction?.miss_distance_error_km, 2)} KM</strong></p><p>TRUE DETECTION LEAD <strong>{metric(conjunction?.truth_detection_lead_time_sim_s)} S</strong></p></> : <p>Truth comparison is excluded from this view and exports until evaluation mode is enabled.</p>}</div>
       </div>
       <p className="evidence-disclaimer">Synthetic optical model · bounded reflectivity assumption · no operational collision probability or maneuver advice.</p>
-    </section>
+      </div>
+    </details>
   );
 }

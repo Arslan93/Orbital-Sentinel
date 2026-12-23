@@ -127,6 +127,17 @@ export type ConjunctionDetail = {
     distance_curve: DistancePoint[];
   };
 };
+export type ConjunctionHistoryEntry = {
+  revision: number;
+  at_utc: string;
+  kind: string;
+  state: ConjunctionState;
+  band: RiskBand;
+  reason: string;
+  miss_distance_km: number;
+  guarded_miss_distance_km: number;
+};
+export type ConjunctionHistory = { event_id: string; entries: ConjunctionHistoryEntry[] };
 export type ConjunctionEvaluation = {
   event_id: string;
   predicted_tca_utc: string;
@@ -313,6 +324,19 @@ export async function getConjunctionDetail(eventId: string, signal: AbortSignal)
   const body: unknown = await response.json();
   if (!isConjunctionDetail(body)) throw new Error("Invalid conjunction detail");
   return body;
+}
+
+export async function getConjunctionHistory(eventId: string, signal: AbortSignal): Promise<ConjunctionHistory> {
+  const response = await fetch(`${apiBase}/api/conjunctions/${encodeURIComponent(eventId)}/history`, { cache: "no-store", signal });
+  if (!response.ok) throw new Error(`Conjunction history returned ${response.status}`);
+  const body: unknown = await response.json();
+  if (!isRecord(body) || body.event_id !== eventId || !Array.isArray(body.entries) || !body.entries.every((entry) =>
+    isRecord(entry) && typeof entry.revision === "number" && typeof entry.at_utc === "string" &&
+    typeof entry.kind === "string" && ["OPEN", "MONITORING", "ACKNOWLEDGED", "CLEARED", "PASSED"].includes(String(entry.state)) &&
+    ["LOW", "MEDIUM", "HIGH", "CRITICAL"].includes(String(entry.band)) && typeof entry.reason === "string" &&
+    typeof entry.miss_distance_km === "number" && typeof entry.guarded_miss_distance_km === "number"
+  )) throw new Error("Invalid conjunction history");
+  return body as ConjunctionHistory;
 }
 
 export async function getConjunctionConfig(signal: AbortSignal): Promise<ConjunctionConfig> {
