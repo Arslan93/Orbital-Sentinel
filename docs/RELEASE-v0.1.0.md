@@ -40,6 +40,6 @@ The owner chose to keep this release **unlicensed**. No permission for third-par
 ## Public release gate
 
 1. Deploy the API and Next.js frontend under the owner's personal hosting account with HTTPS, production CORS and evaluation disabled.
-2. Verify readiness, ten objects, both favicon paths, unauthorized write rejection, operator login, the full presenter flow through Critical and UP recovery, Mission Evidence, exports, A4 report, reset determinism, and evaluation `403` on desktop and mobile.
+2. Run `python3 scripts/public_smoke.py --api https://api-domain --web https://frontend-domain --controls` with `DEMO_CONTROL_TOKEN` in the process environment. Then verify the full presenter flow through Critical and UP recovery, Mission Evidence, exports, A4 report and mobile layout in a browser.
 3. Capture real deployed screenshots and a backup video. Record public URLs above.
 4. Confirm GitHub Actions is green for the release commit, then create and push the annotated `v0.1.0` tag and publish the GitHub release using this content.
