@@ -230,7 +230,9 @@ Deploy the separate Next.js and FastAPI hosts under the owner's personal account
 | 2:00–2:40 | Recovery | Approximately 40 buffered observations draining; tracks correct and uncertainty falls. |
 | 2:40–3:40 | Conjunction warning | Medium → High → Critical; pair focus, TCA, 1 km true miss and risk evidence. |
 | 3:40–4:25 | Technical proof | Reference evaluation: 14.18 km raw RMSE, 6.45 km filtered RMSE, 54.49% improvement, 540 s detection lead, 0.49–1.16 m size interval covering hidden 0.8 m. Local release replay queue recovery was 3.00 s; recheck live figures before speaking. |
-| 4:25–5:00 | Report and conclusion | Open the incident report. “OrbitGuard does not pretend uncertainty disappears. It tracks uncertainty, survives communication failure and explains why an encounter deserves attention.” |
+| 4:25–5:00 | Report and conclusion | Open the incident report. “Orbital Sentinel tracks uncertainty, survives communication failure and explains why an encounter deserves attention.” |
+
+The editable [seven-slide pitch deck](docs/Orbital-Sentinel-Pitch-v0.1.0.pptx) follows this sequence. Its orbit graphic is illustrative; show the live dashboard for product evidence.
 
 ## Licence
 
