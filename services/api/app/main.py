@@ -1,6 +1,7 @@
 """Ground-facing API. Simulator measurements are never returned directly."""
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 import hmac
 from pathlib import Path
 
@@ -62,7 +63,21 @@ async def lifespan(app: FastAPI):
     app.state.pipeline = MissionPipeline(engine=ScenarioEngine(
         seed=settings.seed, object_count=settings.object_count, time_scale=settings.time_scale,
     ))
-    yield
+    # Keep observation delivery and pair assessment moving while no browser is polling.
+    # The in-memory mission has exactly one API process; the pipeline lock serializes
+    # this heartbeat with requests and operator controls.
+    async def heartbeat() -> None:
+        while True:
+            await asyncio.sleep(0.5)
+            await asyncio.to_thread(app.state.pipeline.snapshot)
+
+    task = asyncio.create_task(heartbeat())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(title="Orbital Sentinel API", version="0.7.0", lifespan=lifespan)

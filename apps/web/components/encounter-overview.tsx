@@ -38,27 +38,29 @@ function EncounterDiagram({ detail }: { detail: ConjunctionDetail }) {
 
 export function EncounterOverview({ detail, connected }: { detail: ConjunctionDetail | null; connected: boolean }) {
   const summary = detail?.summary;
+  const past = summary?.state === "CLEARED" || summary?.state === "PASSED";
   return (
-    <section className={`encounter-overview ${summary ? `band-${summary.band.toLowerCase()}` : ""}`} aria-label="Closest approach overview">
+    <section className={`encounter-overview ${summary ? `band-${summary.band.toLowerCase()}` : ""} ${past ? "is-past" : ""}`} aria-label="Closest approach overview">
       <div className="encounter-intro">
         <div>
           <h2>Closest approach</h2>
-          <p>{summary ? `${summary.protected_id} and ${summary.debris_id} · based on delivered ground tracks` : "Ground tracking → pair screening → encounter warning"}</p>
+          <p>{summary ? `${summary.protected_id} and ${summary.debris_id} · ${past ? "recorded ground assessment" : "based on delivered ground tracks"}` : "Ground tracking → pair screening → encounter warning"}</p>
         </div>
         {summary ? <span className="encounter-band">{summary.band} · {summary.state}</span> : <span className="encounter-band awaiting">{connected ? "SCANNING" : "OFFLINE"}</span>}
       </div>
       {detail && summary ? (
         <>
+          {past ? <p className="encounter-past-note">PAST ENCOUNTER · The figures below are from the last screened assessment, not a current warning.</p> : null}
           <EncounterDiagram detail={detail} />
           <div className="encounter-primary-stats">
-            <div><span>TIME TO CLOSEST APPROACH</span><strong>+{Math.round(summary.seconds_to_tca)} <small>SIM S</small></strong></div>
+            <div><span>{past ? "LAST PREDICTED TCA" : "TIME TO CLOSEST APPROACH"}</span><strong>{past ? new Date(summary.tca_utc).toISOString().slice(0, 19).replace("T", " ") : `+${Math.round(summary.seconds_to_tca)}`} <small>{past ? "UTC" : "SIM S"}</small></strong></div>
             <div><span>PREDICTED MISS</span><strong>{summary.miss_distance_km.toFixed(2)} <small>KM</small></strong></div>
           </div>
           <div className="encounter-secondary-stats">
             <span>Combined position uncertainty <strong>σ {summary.combined_position_sigma_km.toFixed(2)} km</strong></span>
             <span>Guarded miss <strong>{summary.guarded_miss_distance_km.toFixed(2)} km</strong></span>
           </div>
-          <p className="encounter-explanation"><strong>Why this pair matters:</strong> The estimated tracks pass {summary.miss_distance_km.toFixed(2)} km apart in {Math.round(summary.seconds_to_tca)} simulated seconds. The demo compares a guarded miss of {summary.guarded_miss_distance_km.toFixed(2)} km with that lead time and assigns {summary.band}. {summary.stale ? "Track input is stale. " : ""}This is not an operational collision probability.</p>
+          <p className="encounter-explanation"><strong>{past ? "Last screened assessment:" : "Why this pair matters:"}</strong> {past ? "The estimated tracks predicted" : "The estimated tracks pass"} {summary.miss_distance_km.toFixed(2)} km {past ? "nominal miss" : `apart in ${Math.round(summary.seconds_to_tca)} simulated seconds`}. The demo compared a guarded miss of {summary.guarded_miss_distance_km.toFixed(2)} km with the TCA lead and assigned {summary.band}. {summary.stale ? "Track input was stale. " : ""}This is not an operational collision probability.</p>
         </>
       ) : (
         <div className="encounter-waiting">

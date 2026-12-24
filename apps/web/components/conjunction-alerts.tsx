@@ -24,40 +24,46 @@ export function AlertRail({
   config: ConjunctionConfig | null;
   onSelect: (event: ConjunctionSummary) => void;
 }) {
-  const ordered = [...events].sort(
+  const active = events.filter((event) => event.state !== "CLEARED" && event.state !== "PASSED").sort(
     (a, b) => priority[b.band] - priority[a.band] ||
       new Date(a.tca_utc).getTime() - new Date(b.tca_utc).getTime() ||
       a.event_id.localeCompare(b.event_id),
   );
+  const archived = events.filter((event) => event.state === "CLEARED" || event.state === "PASSED")
+    .sort((a, b) => new Date(b.tca_utc).getTime() - new Date(a.tca_utc).getTime());
+  function card(event: ConjunctionSummary) {
+    const past = event.state === "CLEARED" || event.state === "PASSED";
+    return (
+      <button key={event.event_id} type="button"
+        className={`alert-card band-${event.band.toLowerCase()} ${past ? "archived" : ""} ${selectedEventId === event.event_id ? "selected" : ""}`}
+        aria-pressed={selectedEventId === event.event_id} onClick={() => onSelect(event)} data-event-id={event.event_id}>
+        <span className="alert-card-top"><strong>{past ? "PAST ENCOUNTER" : event.band}</strong><small>{event.band} · {event.state}</small></span>
+        <span className="alert-pair">{event.protected_id} <i>↔</i> {event.debris_id}</span>
+        <span className="alert-card-bottom">
+          <span>MISS {event.miss_distance_km.toFixed(1)} KM</span>
+          <span>{past ? `LAST TCA ${utc(event.tca_utc)}` : `TCA +${Math.round(event.seconds_to_tca)} S`}</span>
+        </span>
+        {event.stale ? <span className="alert-stale">STALE TRACK INPUT · σ {event.combined_position_sigma_km.toFixed(1)} KM</span> : null}
+      </button>
+    );
+  }
   return (
-    <aside className="alert-rail" aria-label="Conjunction alerts">
-      <div className="alert-heading"><h2>RISK ALERTS</h2><span>{ordered.length.toString().padStart(2, "0")}</span></div>
+    <aside className={`alert-rail ${archived.length ? "has-archive" : ""}`} aria-label="Conjunction alerts">
+      <div className="alert-heading"><h2>RISK ALERTS</h2><span>{active.length.toString().padStart(2, "0")}</span></div>
       <p className="alert-subhead">DEMO SCREENING · NOT COLLISION PROBABILITY</p>
       <div className="alert-list">
-        {ordered.length ? ordered.map((event) => (
-          <button
-            key={event.event_id}
-            type="button"
-            className={`alert-card band-${event.band.toLowerCase()} ${selectedEventId === event.event_id ? "selected" : ""}`}
-            aria-pressed={selectedEventId === event.event_id}
-            onClick={() => onSelect(event)}
-            data-event-id={event.event_id}
-          >
-            <span className="alert-card-top"><strong>{selectedEventId === event.event_id ? "ACTIVE PAIR" : event.band}</strong><small>{event.band} · {event.state}</small></span>
-            <span className="alert-pair">{event.protected_id} <i>↔</i> {event.debris_id}</span>
-            <span className="alert-card-bottom">
-              <span>MISS {event.miss_distance_km.toFixed(1)} KM</span>
-              <span>TCA +{Math.round(event.seconds_to_tca)} S</span>
-            </span>
-            {event.stale ? <span className="alert-stale">STALE TRACK INPUT · σ {event.combined_position_sigma_km.toFixed(1)} KM</span> : null}
-          </button>
-        )) : (
+        {active.length ? active.map(card) : (
           <div className="alert-empty">
-            <strong>NO SCREENED PAIRS</strong>
-            <span>Prediction starts when both tracks have 3 accepted samples.</span>
+            <strong>NO ACTIVE WARNINGS</strong>
+            <span>{archived.length ? "The encounter has passed the current screen. Its recorded assessment is below." : "Prediction starts when both tracks have 3 accepted samples."}</span>
           </div>
         )}
       </div>
+      {archived.length ? <section className="alert-archive" aria-label="Past encounters">
+        <div className="alert-heading"><h3>PAST ENCOUNTERS</h3><span>{archived.length.toString().padStart(2, "0")}</span></div>
+        <p className="alert-subhead">RECORDED ASSESSMENTS · NOT CURRENT WARNINGS</p>
+        <div className="alert-list">{archived.map(card)}</div>
+      </section> : null}
       <div className="alert-thresholds">
         <strong>DEMO THRESHOLDS</strong>
         {config ? (
@@ -75,6 +81,7 @@ export function AlertRail({
 
 function RelativeDistanceChart({ detail }: { detail: ConjunctionDetail }) {
   const points = detail.evidence.distance_curve;
+  const past = detail.summary.state === "CLEARED" || detail.summary.state === "PASSED";
   if (points.length < 2) return null;
   const min = Math.min(...points.map((point) => point.distance_km));
   const max = Math.max(...points.map((point) => point.distance_km));
@@ -96,8 +103,8 @@ function RelativeDistanceChart({ detail }: { detail: ConjunctionDetail }) {
         <line x1={tcaX} y1="12" x2={tcaX} y2="79" stroke="#ffb65d" strokeDasharray="3 3" />
         <circle cx={tcaX} cy={Math.max(10, Math.min(79, tcaY))} r="4" fill="#ffb65d" />
       </svg>
-      <div className="distance-chart-axis"><span>NOW</span><span>TCA +{detail.summary.seconds_to_tca.toFixed(1)} S</span><span>+{horizon.toFixed(0)} S</span></div>
-      <p className="chart-summary">Predicted closest approach in {detail.summary.seconds_to_tca.toFixed(1)} simulated seconds at {detail.summary.miss_distance_km.toFixed(2)} km. Chart range {min.toFixed(1)} to {max.toFixed(1)} km.</p>
+      <div className="distance-chart-axis"><span>{past ? "LAST ASSESSMENT" : "NOW"}</span><span>TCA +{detail.summary.seconds_to_tca.toFixed(1)} S</span><span>+{horizon.toFixed(0)} S</span></div>
+      <p className="chart-summary">{past ? "At the last screened assessment, the predicted closest approach was" : `Predicted closest approach in ${detail.summary.seconds_to_tca.toFixed(1)} simulated seconds at`} {detail.summary.miss_distance_km.toFixed(2)} km. Chart range {min.toFixed(1)} to {max.toFixed(1)} km.</p>
     </div>
   );
 }
@@ -144,6 +151,7 @@ export function RiskEvidencePanel({
   onAcknowledge: () => void;
 }) {
   const { summary, evidence, config } = detail;
+  const past = summary.state === "CLEARED" || summary.state === "PASSED";
   const canAcknowledge = summary.state !== "ACKNOWLEDGED" &&
     summary.state !== "CLEARED" && summary.state !== "PASSED";
   return (
@@ -153,8 +161,9 @@ export function RiskEvidencePanel({
       <div className="risk-pair">{summary.protected_id} <span>↔</span> {summary.debris_id}</div>
       <div className="risk-state-line"><span>REVISION {summary.revision_count.toString().padStart(2, "0")}</span><span>{summary.stale ? "STALE INPUT" : "CURRENT TRACK INPUT"}</span></div>
       <p className="risk-disclaimer">DEMONSTRATION RISK BAND · NO OPERATIONAL COLLISION PROBABILITY</p>
+      {past ? <p className="risk-archive-note">Past encounter · figures below are from the last screened assessment, not a current warning.</p> : null}
       <div className="risk-numbers">
-        <div><span>TCA COUNTDOWN</span><strong>+{summary.seconds_to_tca.toFixed(0)} SIM S</strong></div>
+        <div><span>{past ? "LAST PREDICTED TCA" : "TCA COUNTDOWN"}</span><strong>{past ? utc(summary.tca_utc) : `+${summary.seconds_to_tca.toFixed(0)} SIM S`}</strong></div>
         <div><span>NOMINAL MISS</span><strong>{summary.miss_distance_km.toFixed(2)} KM</strong></div>
         <div><span>GUARDED MISS</span><strong>{summary.guarded_miss_distance_km.toFixed(2)} KM</strong></div>
         <div><span>COMBINED POSITION σ</span><strong>{summary.combined_position_sigma_km.toFixed(2)} KM</strong></div>

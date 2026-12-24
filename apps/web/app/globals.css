@@ -1411,3 +1411,10 @@ body { background: #0a1016; color: var(--text); font-family: Inter, "Segoe UI", 
   .encounter-intro h2 { font-size: 25px; }
   .encounter-primary-stats strong { font-size: 26px; }
 }
+.alert-archive { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.alert-archive h3 { margin: 0; color: #d7e4e9; font-size: 12px; letter-spacing: .07em; }
+.alert-card.archived { border-color: #485a66; background: #17212b; }
+.risk-archive-note, .encounter-past-note { padding: 9px 11px; border: 1px solid #64727a; border-radius: 5px; color: #d7e4e9; font-size: 12px; line-height: 1.4; }
+.alert-rail.has-archive { max-height: none; overflow: visible; }
+.alerts-details .alert-archive .alert-heading { display: flex; }
+.encounter-overview.is-past .encounter-primary-stats strong { font-size: clamp(14px, 1.3vw, 20px); white-space: normal; }

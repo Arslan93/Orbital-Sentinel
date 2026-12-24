@@ -326,6 +326,16 @@ export async function getConjunctionDetail(eventId: string, signal: AbortSignal)
   return body;
 }
 
+export async function getConjunctions(signal: AbortSignal): Promise<ConjunctionSummary[]> {
+  const response = await fetch(`${apiBase}/api/conjunctions`, { cache: "no-store", signal });
+  if (!response.ok) throw new Error(`Conjunction list returned ${response.status}`);
+  const body: unknown = await response.json();
+  if (!isRecord(body) || !Array.isArray(body.events) || !body.events.every(isConjunctionSummary)) {
+    throw new Error("Invalid conjunction list");
+  }
+  return body.events;
+}
+
 export async function getConjunctionHistory(eventId: string, signal: AbortSignal): Promise<ConjunctionHistory> {
   const response = await fetch(`${apiBase}/api/conjunctions/${encodeURIComponent(eventId)}/history`, { cache: "no-store", signal });
   if (!response.ok) throw new Error(`Conjunction history returned ${response.status}`);

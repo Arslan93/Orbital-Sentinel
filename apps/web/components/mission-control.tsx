@@ -11,6 +11,7 @@ import {
   controlLink,
   controlScenario,
   getConjunctionConfig,
+  getConjunctions,
   getConjunctionDetail,
   getConjunctionHistory,
   getEvaluation,
@@ -101,6 +102,7 @@ export function MissionControl() {
   const [evaluation, setEvaluation] = useState<EvaluationSnapshot | null>(null);
   const [missionEvidence, setMissionEvidence] = useState<MissionEvidence | null>(null);
   const [conjunctionConfig, setConjunctionConfig] = useState<ConjunctionConfig | null>(null);
+  const [conjunctions, setConjunctions] = useState<ConjunctionSummary[]>([]);
   const [conjunctionDetail, setConjunctionDetail] = useState<ConjunctionDetail | null>(null);
   const [conjunctionHistory, setConjunctionHistory] = useState<ConjunctionHistory | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
@@ -155,11 +157,12 @@ export function MissionControl() {
       pollingController.current = controller;
       try {
         const next = await getScenario(controller.signal);
-        const [nextEvents, nextEvaluation, nextConfig, nextMissionEvidence] = await Promise.allSettled([
+        const [nextEvents, nextEvaluation, nextConfig, nextMissionEvidence, nextConjunctions] = await Promise.allSettled([
           getLinkEvents(controller.signal),
           evaluationEnabled ? getEvaluation(controller.signal) : Promise.resolve(null),
           getConjunctionConfig(controller.signal),
           getMissionEvidence(evaluationEnabled, controller.signal),
+          getConjunctions(controller.signal),
         ]);
         if (mounted && generation === requestGeneration.current) {
           setSnapshot(next);
@@ -169,7 +172,8 @@ export function MissionControl() {
           if (nextEvaluation.status === "fulfilled") setEvaluation(nextEvaluation.value);
           if (nextConfig.status === "fulfilled") setConjunctionConfig(nextConfig.value);
           if (nextMissionEvidence.status === "fulfilled") setMissionEvidence(nextMissionEvidence.value);
-          const failed = [nextEvents, nextEvaluation, nextConfig, nextMissionEvidence].some((result) => result.status === "rejected");
+          if (nextConjunctions.status === "fulfilled") setConjunctions(nextConjunctions.value);
+          const failed = [nextEvents, nextEvaluation, nextConfig, nextMissionEvidence, nextConjunctions].some((result) => result.status === "rejected");
           setConnectionState(failed ? "error" : "live");
           setErrorMessage(failed ? "Some evidence failed to resynchronize; retrying automatically." : null);
         }
@@ -195,9 +199,14 @@ export function MissionControl() {
   }, [evaluationEnabled, retryToken]);
 
   const activeConjunctions = snapshot?.active_conjunctions ?? [];
-  const activeEventId = activeConjunctions.some((event) => event.event_id === selectedEventId)
+  const archivedConjunctions = conjunctions
+    .filter((event) => !activeConjunctions.some((active) => active.event_id === event.event_id))
+    .filter((event) => event.state === "CLEARED" || event.state === "PASSED")
+    .sort((left, right) => new Date(right.tca_utc).getTime() - new Date(left.tca_utc).getTime());
+  const allConjunctions = [...activeConjunctions, ...archivedConjunctions];
+  const activeEventId = allConjunctions.some((event) => event.event_id === selectedEventId)
     ? selectedEventId
-    : activeConjunctions[0]?.event_id ?? null;
+    : allConjunctions[0]?.event_id ?? null;
 
   useEffect(() => {
     if (!activeEventId) {
@@ -256,11 +265,18 @@ export function MissionControl() {
         setSelectedEventId(null);
         setConjunctionDetail(null);
         setConjunctionHistory(null);
+        setConjunctions([]);
       }
       try {
         setEvents(await getLinkEvents(controller.signal));
       } catch {
         // Control succeeded even if event history is temporarily unavailable.
+      }
+      try {
+        setConjunctions(await getConjunctions(controller.signal));
+      } catch {
+        setConnectionState("error");
+        setErrorMessage("The control succeeded. Encounter history is resynchronizing.");
       }
       return true;
     } catch (error) {
@@ -302,6 +318,7 @@ export function MissionControl() {
       setSelectedEventId(null);
       setConjunctionDetail(null);
       setConjunctionHistory(null);
+      setConjunctions([]);
       setMissionEvidence(null);
       setEvaluation(null);
       setPresenter({ active: true, paused: false, phase: 0 });
@@ -425,7 +442,7 @@ export function MissionControl() {
   const recentEvents = events.slice(-2).reverse();
   const selectedConjunctionDetail =
     conjunctionDetail?.summary.event_id === activeEventId ? conjunctionDetail : null;
-  const displayedConjunctions = activeConjunctions.map((event) =>
+  const displayedConjunctions = allConjunctions.map((event) =>
     event.event_id === selectedConjunctionDetail?.summary.event_id
       ? selectedConjunctionDetail.summary
       : event
@@ -514,11 +531,11 @@ export function MissionControl() {
 
         <div className="center-stack">
           <section className={`viewport ${stale || !connected ? "is-stale" : ""}`} data-stale={stale || !connected} data-marker-source="tracks" aria-label="Earth and estimated ground tracks">
-            <GlobeScene objects={objects} tracks={tracks} selectedId={selectedId} evaluationOverlay={selectedEvaluationOverlay} focusEvent={selectedConjunctionDetail ?? undefined} />
+            <GlobeScene objects={objects} tracks={tracks} selectedId={selectedId} evaluationOverlay={selectedEvaluationOverlay} focusEvent={activeConjunctions.some((event) => event.event_id === activeEventId) ? selectedConjunctionDetail ?? undefined : undefined} />
             <span className="latitude-label north">90° N</span>
             <span className="latitude-label south">90° S</span>
             <span className="viewport-caption">OBJECTS: GROUND TRACK ESTIMATES</span>
-            {selectedConjunctionDetail ? (
+            {selectedConjunctionDetail && activeConjunctions.some((event) => event.event_id === activeEventId) ? (
               <div className="pair-focus-label">
                 PAIR FOCUS · {selectedConjunctionDetail.summary.protected_id} ↔ {selectedConjunctionDetail.summary.debris_id}
                 <strong>TCA +{selectedConjunctionDetail.summary.seconds_to_tca.toFixed(1)} SIM S · MISS {selectedConjunctionDetail.summary.miss_distance_km.toFixed(1)} KM</strong>
@@ -560,8 +577,8 @@ export function MissionControl() {
 
         <aside className="command-sidebar" aria-label="Conjunction and telemetry command panel">
           <EncounterOverview detail={selectedConjunctionDetail} connected={connected && !stale} />
-          <details className="alerts-details" open={!selectedConjunctionDetail}>
-            <summary><span>RISK ALERTS</span><strong>{displayedConjunctions.length.toString().padStart(2, "0")}</strong></summary>
+          <details className="alerts-details" open={!selectedConjunctionDetail || selectedConjunctionDetail.summary.state === "CLEARED" || selectedConjunctionDetail.summary.state === "PASSED"}>
+            <summary><span>RISK ALERTS</span><strong>{activeConjunctions.length.toString().padStart(2, "0")}</strong></summary>
           <AlertRail
             events={displayedConjunctions}
             selectedEventId={activeEventId}
@@ -642,7 +659,7 @@ export function MissionControl() {
         evidence={missionEvidence}
         history={conjunctionHistory}
         epochUtc={snapshot?.scenario.epoch_utc}
-        conjunction={displayedConjunctions.find((event) => event.event_id === activeEventId) ?? displayedConjunctions[0]}
+        conjunction={activeConjunctions.find((event) => event.event_id === activeEventId) ?? activeConjunctions[0]}
       />
 
       <MissionEvidencePanel
