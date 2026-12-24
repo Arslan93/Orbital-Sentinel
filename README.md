@@ -242,6 +242,6 @@ Local production-build captures: [desktop presenter](docs/screenshots/local-pres
 
 ## Licence
 
-No open-source licence has been selected by the repository owner. Until one is added, the repository is **not licensed for third-party reuse**. Choose a licence before inviting external reuse or contributions. Earth textures remain credited to the Three.js examples below.
+No open-source licence has been selected by the repository owner. Until one is added, the repository is **not licensed for third-party reuse**. Choose a licence before inviting external reuse or contributions. Earth image sources are credited below.
 
-Earth textures: [day](https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg) and [night lights](https://threejs.org/examples/textures/planets/earth_lights_2048.png) from the Three.js examples. Visual reference: [`docs/design/mission-control-concept.png`](docs/design/mission-control-concept.png).
+The viewport uses the supplied [Earth image](apps/web/public/textures/earth-reference.png) as a fixed backdrop, with the estimated ground tracks rendered in 3D. The earlier NASA Scientific Visualization Studio [cloud-covered Earth](https://science.nasa.gov/svs/equirectangular-projected-earth-for-largest/) and [Blue Marble mosaic](https://science.nasa.gov/svs/blue-marble-a-seamless-image-mosaic-of-the-earth-wms/) are bundled with the [day](https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg) and [night lights](https://threejs.org/examples/textures/planets/earth_lights_2048.png) textures. Visual reference: [`docs/design/mission-control-concept.png`](docs/design/mission-control-concept.png).

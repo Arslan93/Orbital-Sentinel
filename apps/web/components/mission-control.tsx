@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertRail, RiskEvidencePanel } from "./conjunction-alerts";
 import { MissionEvidencePanel } from "./mission-evidence";
 import { MissionTimeline } from "./mission-timeline";
+import { EncounterOverview } from "./encounter-overview";
 import {
   acknowledgeConjunction,
   controlLink,
@@ -488,7 +489,7 @@ export function MissionControl() {
         <aside className="object-rail" aria-label="Scenario objects">
           <div className="rail-heading"><h2>OBJECTS</h2><span>{objects.length.toString().padStart(2, "0")}</span></div>
           <div className="object-list">
-            {orderedObjects.map((object) => (
+            {orderedObjects.map((object, index) => (
               <button
                 key={object.object_id}
                 type="button"
@@ -498,6 +499,7 @@ export function MissionControl() {
                 onClick={() => setSelectedId(object.object_id)}
               >
                 <span className="object-marker" />
+                <span className="object-index">{(index + 1).toString().padStart(2, "0")}</span>
                 <span className="object-copy"><strong>{object.object_id}</strong><small>{object.name}</small></span>
                 <span className="object-kind">{object.kind === "protected" ? "PROTECTED" : object.kind === "hazardous" ? "HAZARD" : "DEBRIS"}</span>
               </button>
@@ -511,11 +513,11 @@ export function MissionControl() {
         </aside>
 
         <div className="center-stack">
-          <section className={`viewport ${stale || !connected ? "is-stale" : ""}`} data-stale={stale || !connected} data-marker-source="tracks" aria-label="3D Earth and estimated ground tracks">
+          <section className={`viewport ${stale || !connected ? "is-stale" : ""}`} data-stale={stale || !connected} data-marker-source="tracks" aria-label="Earth and estimated ground tracks">
             <GlobeScene objects={objects} tracks={tracks} selectedId={selectedId} evaluationOverlay={selectedEvaluationOverlay} focusEvent={selectedConjunctionDetail ?? undefined} />
             <span className="latitude-label north">90° N</span>
             <span className="latitude-label south">90° S</span>
-            <span className="viewport-caption">EARTH-CENTERED VIEW <span>·</span> KALMAN TRACK ESTIMATES</span>
+            <span className="viewport-caption">OBJECTS: GROUND TRACK ESTIMATES</span>
             {selectedConjunctionDetail ? (
               <div className="pair-focus-label">
                 PAIR FOCUS · {selectedConjunctionDetail.summary.protected_id} ↔ {selectedConjunctionDetail.summary.debris_id}
@@ -528,7 +530,9 @@ export function MissionControl() {
             <div className="reticle right" aria-hidden="true" />
           </section>
 
-          <section className={`communication-panel link-${link?.state.toLowerCase() ?? "connecting"}`} aria-label="Communication link">
+          <details className={`communication-panel link-${link?.state.toLowerCase() ?? "connecting"}`} aria-label="Communication link">
+            <summary><span>COMMUNICATION STATE</span><strong><i className="communication-status-dot" />GROUND LINK: {linkState}</strong><span className="communication-expand">DETAILS</span></summary>
+            <div className="comm-detail-body">
             <div className="comm-topline">
               <div className="comm-state"><span>COMMUNICATION LINK</span><strong aria-live="polite">{linkState}</strong></div>
               <div className="comm-controls" aria-label="Link controls">
@@ -550,16 +554,23 @@ export function MissionControl() {
               <div className="comm-contact"><span>LAST CONTACT</span><strong>{formatUtc(link?.last_contact_utc ?? undefined)}</strong></div>
               <div className="comm-events"><span>RECENT EVENTS</span><div>{recentEvents.length ? recentEvents.map((event) => <p key={event.event_id}><b>{event.kind}</b> {event.message}</p>) : <p>NO LINK EVENTS</p>}</div></div>
             </div>
-          </section>
+            </div>
+          </details>
         </div>
 
         <aside className="command-sidebar" aria-label="Conjunction and telemetry command panel">
+          <EncounterOverview detail={selectedConjunctionDetail} connected={connected && !stale} />
+          <details className="alerts-details" open={!selectedConjunctionDetail}>
+            <summary><span>RISK ALERTS</span><strong>{displayedConjunctions.length.toString().padStart(2, "0")}</strong></summary>
           <AlertRail
             events={displayedConjunctions}
             selectedEventId={activeEventId}
             config={conjunctionConfig}
             onSelect={selectConjunction}
           />
+          </details>
+          <details className="track-details">
+            <summary><span>TRACK DETAILS &amp; EVIDENCE</span><strong>{selectedObject?.object_id ?? "—"}</strong></summary>
           <div className={`telemetry-panel ${stale ? "is-stale" : ""} ${selectedConjunctionDetail ? "has-risk" : ""}`} aria-label="Selected object telemetry">
           {selectedConjunctionDetail ? (
             <RiskEvidencePanel
@@ -620,6 +631,7 @@ export function MissionControl() {
             <p className={`link-state ${connected ? "connected" : "offline"}`} aria-live="polite"><span className="status-dot" />{connected ? link?.state === "RECOVERING" ? "RESYNCHRONIZING" : "CONNECTED" : connectionState === "loading" ? "CONNECTING" : "DISCONNECTED"}</p>
           </section>
           </div>
+          </details>
         </aside>
       </div>
 

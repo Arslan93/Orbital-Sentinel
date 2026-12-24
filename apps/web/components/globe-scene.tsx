@@ -7,9 +7,9 @@ import type { ConjunctionDetail, EvaluationOverlay, ObjectKind, SpaceObject, Tra
 const EARTH_RADIUS_KM = 6371;
 const GLOBE_RADIUS = 2.35;
 const MARKER_STYLE: Record<ObjectKind, { color: number; glow: string; radius: number; halo: number }> = {
-  protected: { color: 0x8dffff, glow: "49, 239, 255", radius: 0.065, halo: 0.55 },
-  debris: { color: 0x9fb6c9, glow: "139, 187, 211", radius: 0.035, halo: 0.24 },
-  hazardous: { color: 0xff3f72, glow: "255, 63, 114", radius: 0.07, halo: 0.62 },
+  protected: { color: 0x65dce6, glow: "101, 220, 230", radius: 0.055, halo: 0.28 },
+  debris: { color: 0xb2bec4, glow: "178, 190, 196", radius: 0.03, halo: 0.13 },
+  hazardous: { color: 0xffbd73, glow: "255, 189, 115", radius: 0.058, halo: 0.3 },
 };
 
 type GlobeSceneProps = {
@@ -49,7 +49,7 @@ function makeMarker(object: SpaceObject, haloTexture: THREE.Texture): Marker {
   group.visible = false;
   const dot = new THREE.Mesh(
     new THREE.SphereGeometry(style.radius, 16, 16),
-    new THREE.MeshBasicMaterial({ color: style.color, depthTest: false, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: style.color, depthTest: true, depthWrite: false }),
   );
   dot.renderOrder = 20;
   group.add(dot);
@@ -57,8 +57,8 @@ function makeMarker(object: SpaceObject, haloTexture: THREE.Texture): Marker {
   const halo = new THREE.Sprite(new THREE.SpriteMaterial({
     map: haloTexture,
     transparent: true,
-    opacity: object.kind === "debris" ? 0.62 : 1,
-    depthTest: false,
+    opacity: object.kind === "debris" ? 0.45 : 0.72,
+    depthTest: true,
     depthWrite: false,
   }));
   halo.renderOrder = 18;
@@ -67,7 +67,7 @@ function makeMarker(object: SpaceObject, haloTexture: THREE.Texture): Marker {
 
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(style.radius + 0.095, 0.008, 6, 32),
-    new THREE.MeshBasicMaterial({ color: style.color, depthTest: false, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: style.color, depthTest: true, depthWrite: false }),
   );
   ring.renderOrder = 21;
   ring.visible = false;
@@ -75,8 +75,8 @@ function makeMarker(object: SpaceObject, haloTexture: THREE.Texture): Marker {
   const uncertainty = new THREE.Mesh(
     new THREE.SphereGeometry(1, 24, 12),
     new THREE.MeshBasicMaterial({
-      color: 0x36dce8, wireframe: true, transparent: true, opacity: 0.25,
-      depthTest: false, depthWrite: false,
+      color: 0x65dce6, wireframe: true, transparent: true, opacity: 0.2,
+      depthTest: true, depthWrite: false,
     }),
   );
   uncertainty.renderOrder = 17;
@@ -87,14 +87,13 @@ function makeMarker(object: SpaceObject, haloTexture: THREE.Texture): Marker {
 
 export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, focusEvent }: GlobeSceneProps) {
   const mountRef = useRef<HTMLDivElement>(null);
+  const earthDiscRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const markersRef = useRef<Map<string, Marker>>(new Map());
   const trajectoriesRef = useRef<Map<string, THREE.Line>>(new Map());
   const haloTexturesRef = useRef<Map<ObjectKind, THREE.Texture>>(new Map());
+  const labelsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const overlaysRef = useRef<{ measurement: THREE.Mesh; truth: THREE.Mesh } | null>(null);
-  const cameraTargetRef = useRef(new THREE.Vector3());
-  const currentLookRef = useRef(new THREE.Vector3());
-  const minDistanceRef = useRef(8.3);
   const focusRef = useRef<{
     group: THREE.Group;
     protectedLine: THREE.Line;
@@ -105,102 +104,24 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
 
   useEffect(() => {
     const mount = mountRef.current;
-    if (!mount) return;
+    const earthDisc = earthDiscRef.current;
+    if (!mount || !earthDisc) return;
 
     const scene = new THREE.Scene();
     sceneRef.current = scene;
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-    camera.position.set(0, 0.2, 7.4);
-    camera.lookAt(0, 0, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     mount.appendChild(renderer.domElement);
 
-    scene.add(new THREE.AmbientLight(0x6790b5, 0.28));
-    const sunlight = new THREE.DirectionalLight(0xa9d8ff, 0.75);
-    sunlight.position.set(4, 2.5, 5);
-    scene.add(sunlight);
-
-    const earthTexture = new THREE.TextureLoader().load("/textures/earth_atmos_2048.jpg");
-    earthTexture.colorSpace = THREE.SRGBColorSpace;
-    const lightsTexture = new THREE.TextureLoader().load("/textures/earth_lights_2048.png");
-    lightsTexture.colorSpace = THREE.SRGBColorSpace;
+    // Let the photo supply the color while the sphere hides objects behind Earth.
     const globe = new THREE.Mesh(
-      new THREE.SphereGeometry(GLOBE_RADIUS, 64, 48),
-      new THREE.MeshPhongMaterial({
-        map: earthTexture,
-        color: 0x7292a8,
-        emissiveMap: lightsTexture,
-        emissive: 0xffd9a1,
-        emissiveIntensity: 1.8,
-        shininess: 7,
-      }),
+      new THREE.SphereGeometry(GLOBE_RADIUS, 96, 64),
+      new THREE.MeshBasicMaterial({ colorWrite: false }),
     );
-    globe.rotation.y = -0.15;
     scene.add(globe);
-
-    const gridMaterial = new THREE.LineBasicMaterial({
-      color: 0x4c9cc5, transparent: true, opacity: 0.12, depthWrite: false,
-    });
-    const gridRadius = GLOBE_RADIUS * 1.002;
-    for (const latitude of [-60, -30, 0, 30, 60]) {
-      const lat = latitude * Math.PI / 180;
-      const points: THREE.Vector3[] = [];
-      for (let step = 0; step <= 128; step += 1) {
-        const lon = step / 128 * Math.PI * 2;
-        points.push(new THREE.Vector3(
-          gridRadius * Math.cos(lat) * Math.cos(lon),
-          gridRadius * Math.sin(lat),
-          gridRadius * Math.cos(lat) * Math.sin(lon),
-        ));
-      }
-      globe.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), gridMaterial));
-    }
-    for (let longitude = 0; longitude < 360; longitude += 30) {
-      const lon = longitude * Math.PI / 180;
-      const points: THREE.Vector3[] = [];
-      for (let step = 0; step <= 64; step += 1) {
-        const lat = -Math.PI / 2 + step / 64 * Math.PI;
-        points.push(new THREE.Vector3(
-          gridRadius * Math.cos(lat) * Math.cos(lon),
-          gridRadius * Math.sin(lat),
-          gridRadius * Math.cos(lat) * Math.sin(lon),
-        ));
-      }
-      globe.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), gridMaterial));
-    }
-
-    const glow = new THREE.Mesh(
-      new THREE.SphereGeometry(GLOBE_RADIUS * 1.015, 48, 32),
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        side: THREE.BackSide,
-        uniforms: { glowColor: { value: new THREE.Color(0x168fff) } },
-        vertexShader: `varying vec3 vNormal; varying vec3 vView; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vNormal = normalize(normalMatrix * normal); vView = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-        fragmentShader: `uniform vec3 glowColor; varying vec3 vNormal; varying vec3 vView; void main() { float rim = pow(1.0 - abs(dot(vNormal, vView)), 3.0); gl_FragColor = vec4(glowColor, rim * 0.34); }`,
-      }),
-    );
-    scene.add(glow);
-
-    const starPositions = new Float32Array(600 * 3);
-    let seed = 127;
-    const random = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
-    for (let index = 0; index < 600; index += 1) {
-      starPositions[index * 3] = (random() - 0.5) * 25;
-      starPositions[index * 3 + 1] = (random() - 0.5) * 18;
-      starPositions[index * 3 + 2] = -4 - random() * 14;
-    }
-    const starGeometry = new THREE.BufferGeometry();
-    starGeometry.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
-    scene.add(new THREE.Points(starGeometry, new THREE.PointsMaterial({
-      color: 0x8bbde4, size: 0.025, transparent: true, opacity: 0.75,
-    })));
 
     const measurement = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.095),
@@ -220,19 +141,19 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
     focusGroup.visible = false;
     const protectedLine = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0x27e8ef, transparent: true, opacity: 0.85, depthTest: false }),
+      new THREE.LineBasicMaterial({ color: 0x65dce6, transparent: true, opacity: 0.82, depthTest: true }),
     );
     const debrisLine = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0xff3f72, transparent: true, opacity: 0.9, depthTest: false }),
+      new THREE.LineBasicMaterial({ color: 0xffbd73, transparent: true, opacity: 0.88, depthTest: true }),
     );
     const missLine = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineDashedMaterial({ color: 0xfff0ae, dashSize: 0.04, gapSize: 0.025, depthTest: false }),
+      new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.04, gapSize: 0.025, depthTest: true }),
     );
     const tcaMarker = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.08),
-      new THREE.MeshBasicMaterial({ color: 0xffe38a, depthTest: false, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: true, depthWrite: false }),
     );
     protectedLine.renderOrder = debrisLine.renderOrder = missLine.renderOrder = 22;
     tcaMarker.renderOrder = 24;
@@ -246,11 +167,12 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
 
     const resize = () => {
       const { width, height } = mount.getBoundingClientRect();
-      if (!width || !height) return;
+      const discDiameter = earthDisc.getBoundingClientRect().width;
+      if (!width || !height || !discDiameter) return;
       camera.aspect = width / height;
-      const minDistance = 5.9 / (2 * Math.tan(42 * Math.PI / 360) * camera.aspect);
-      minDistanceRef.current = minDistance;
-      camera.position.z = Math.max(7.4, minDistance);
+      // Match the apparent radius of a perspective sphere to the photo's limb.
+      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      camera.position.z = GLOBE_RADIUS * Math.hypot(1, height / (discDiameter * tanHalfFov));
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
     };
@@ -271,11 +193,22 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
         sampledFrames = 0;
         sampleStartedAt = timestamp;
       }
-      currentLookRef.current.lerp(cameraTargetRef.current, 0.06);
-      camera.lookAt(currentLookRef.current);
-      const desiredDistance = Math.max(focusRef.current?.group.visible ? 7.25 : 7.4, minDistanceRef.current);
-      camera.position.z += (desiredDistance - camera.position.z) * 0.06;
       renderer.render(scene, camera);
+      for (const [objectId, label] of labelsRef.current) {
+        const marker = markersRef.current.get(objectId);
+        if (!marker?.group.visible) { label.hidden = true; continue; }
+        const point = marker.group.position.clone();
+        const projected = point.clone().project(camera);
+        const ray = new THREE.Raycaster(camera.position, point.clone().sub(camera.position).normalize(), 0, camera.position.distanceTo(point) - 0.05);
+        const obscured = ray.intersectObject(globe).length > 0;
+        label.hidden = obscured || projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 0.9 || Math.abs(projected.y) > 0.86;
+        if (!label.hidden) {
+          const x = (projected.x * 0.5 + 0.5) * mount.clientWidth;
+          label.classList.toggle("align-left", mount.clientWidth - x < 160);
+          label.style.left = `${x}px`;
+          label.style.top = `${(-projected.y * 0.5 + 0.5) * mount.clientHeight}px`;
+        }
+      }
     };
     frame = window.requestAnimationFrame(animate);
 
@@ -286,6 +219,8 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
       overlaysRef.current = null;
       focusRef.current = null;
       markersRef.current.clear();
+      labelsRef.current.forEach((label) => label.remove());
+      labelsRef.current.clear();
       trajectoriesRef.current.clear();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points || object instanceof THREE.Sprite) {
@@ -294,8 +229,6 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
           materials.forEach((material) => material.dispose());
         }
       });
-      earthTexture.dispose();
-      lightsTexture.dispose();
       haloTexturesRef.current.forEach((texture) => texture.dispose());
       haloTexturesRef.current.clear();
       renderer.dispose();
@@ -307,6 +240,28 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
+    const mount = mountRef.current;
+    labelsRef.current.forEach((label) => label.remove());
+    labelsRef.current.clear();
+    if (mount) {
+      const visibleIds = focusEvent
+        ? [focusEvent.summary.protected_id, focusEvent.summary.debris_id]
+        : [selectedId];
+      for (const objectId of visibleIds) {
+        const object = objects.find((candidate) => candidate.object_id === objectId);
+        if (!object) continue;
+        const label = document.createElement("div");
+        label.className = `globe-object-label kind-${object.kind}`;
+        const name = document.createElement("strong");
+        name.textContent = object.object_id;
+        const kind = document.createElement("small");
+        kind.textContent = object.kind === "protected" ? "PROTECTED SATELLITE" : object.kind === "hazardous" ? "DEBRIS OBJECT" : "DEBRIS TRACK";
+        label.append(name, kind);
+        label.hidden = true;
+        mount.appendChild(label);
+        labelsRef.current.set(objectId, label);
+      }
+    }
     const tracksById = new Map(tracks.map((track) => [track.object_id, track]));
     const scale = GLOBE_RADIUS / EARTH_RADIUS_KM;
     for (const object of objects) {
@@ -328,13 +283,13 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
       marker.group.visible = true;
       let trajectory = trajectoriesRef.current.get(object.object_id);
       if (!trajectory) {
-        const color = object.kind === "hazardous" ? 0xff3f72 : object.kind === "protected" ? 0x38e8ff : 0x2495b7;
+        const color = object.kind === "hazardous" ? 0xffbd73 : object.kind === "protected" ? 0x65dce6 : 0x7694a2;
         trajectory = new THREE.Line(
           new THREE.BufferGeometry(),
           new THREE.LineBasicMaterial({
             color,
             transparent: true,
-            opacity: object.kind === "debris" ? 0.14 : 0.48,
+            opacity: object.kind === "debris" ? 0.12 : 0.6,
             depthWrite: false,
           }),
         );
@@ -373,7 +328,11 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
       marker.halo.scale.set(haloSize, haloSize, 1);
     }
     const visibleObjectIds = new Set(objects.map((object) => object.object_id));
-    for (const [objectId, trajectory] of trajectoriesRef.current) trajectory.visible = visibleObjectIds.has(objectId);
+    for (const [objectId, trajectory] of trajectoriesRef.current) {
+      trajectory.visible = visibleObjectIds.has(objectId) && (focusEvent
+        ? objectId === focusEvent.summary.protected_id || objectId === focusEvent.summary.debris_id
+        : objectId === selectedId);
+    }
     const overlays = overlaysRef.current;
     if (overlays) {
       overlays.measurement.visible = Boolean(evaluationOverlay);
@@ -412,14 +371,15 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
         focus.missLine.geometry.dispose();
         focus.missLine.geometry = new THREE.BufferGeometry().setFromPoints([protectedTca, debrisTca]);
         focus.missLine.computeLineDistances();
-        const midpoint = protectedTca.clone().add(debrisTca).multiplyScalar(0.5);
-        focus.tcaMarker.position.copy(midpoint);
-        cameraTargetRef.current.copy(midpoint).multiplyScalar(0.12);
-      } else {
-        cameraTargetRef.current.set(0, 0, 0);
+        focus.tcaMarker.position.copy(protectedTca).add(debrisTca).multiplyScalar(0.5);
       }
     }
   }, [objects, tracks, selectedId, evaluationOverlay, focusEvent]);
 
-  return <div ref={mountRef} className="globe-canvas" aria-hidden="true" />;
+  return (
+    <div className="globe-scene" aria-hidden="true">
+      <div ref={earthDiscRef} className="earth-photo-disc" />
+      <div ref={mountRef} className="globe-canvas" data-pair-focus={Boolean(focusEvent)} />
+    </div>
+  );
 }
