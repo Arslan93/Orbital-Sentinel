@@ -9,7 +9,7 @@ const GLOBE_RADIUS = 2.35;
 const MARKER_STYLE: Record<ObjectKind, { color: number; glow: string; radius: number; halo: number }> = {
   protected: { color: 0x8dffff, glow: "49, 239, 255", radius: 0.065, halo: 0.55 },
   debris: { color: 0x9fb6c9, glow: "139, 187, 211", radius: 0.035, halo: 0.24 },
-  hazardous: { color: 0xffb65d, glow: "255, 165, 72", radius: 0.07, halo: 0.62 },
+  hazardous: { color: 0xff3f72, glow: "255, 63, 114", radius: 0.07, halo: 0.62 },
 };
 
 type GlobeSceneProps = {
@@ -89,6 +89,7 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const markersRef = useRef<Map<string, Marker>>(new Map());
+  const trajectoriesRef = useRef<Map<string, THREE.Line>>(new Map());
   const haloTexturesRef = useRef<Map<ObjectKind, THREE.Texture>>(new Map());
   const overlaysRef = useRef<{ measurement: THREE.Mesh; truth: THREE.Mesh } | null>(null);
   const cameraTargetRef = useRef(new THREE.Vector3());
@@ -109,7 +110,7 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
     const scene = new THREE.Scene();
     sceneRef.current = scene;
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-    camera.position.set(0, 0.2, 8.3);
+    camera.position.set(0, 0.2, 7.4);
     camera.lookAt(0, 0, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -223,7 +224,7 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
     );
     const debrisLine = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0xffb65d, transparent: true, opacity: 0.85, depthTest: false }),
+      new THREE.LineBasicMaterial({ color: 0xff3f72, transparent: true, opacity: 0.9, depthTest: false }),
     );
     const missLine = new THREE.Line(
       new THREE.BufferGeometry(),
@@ -249,7 +250,7 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
       camera.aspect = width / height;
       const minDistance = 5.9 / (2 * Math.tan(42 * Math.PI / 360) * camera.aspect);
       minDistanceRef.current = minDistance;
-      camera.position.z = Math.max(8.3, minDistance);
+      camera.position.z = Math.max(7.4, minDistance);
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
     };
@@ -272,7 +273,7 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
       }
       currentLookRef.current.lerp(cameraTargetRef.current, 0.06);
       camera.lookAt(currentLookRef.current);
-      const desiredDistance = Math.max(focusRef.current?.group.visible ? 7.75 : 8.3, minDistanceRef.current);
+      const desiredDistance = Math.max(focusRef.current?.group.visible ? 7.25 : 7.4, minDistanceRef.current);
       camera.position.z += (desiredDistance - camera.position.z) * 0.06;
       renderer.render(scene, camera);
     };
@@ -285,6 +286,7 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
       overlaysRef.current = null;
       focusRef.current = null;
       markersRef.current.clear();
+      trajectoriesRef.current.clear();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points || object instanceof THREE.Sprite) {
           object.geometry?.dispose();
@@ -324,6 +326,41 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
       const [x, y, z] = track.estimated_state.position_km;
       marker.group.position.set(x * scale, y * scale, z * scale);
       marker.group.visible = true;
+      let trajectory = trajectoriesRef.current.get(object.object_id);
+      if (!trajectory) {
+        const color = object.kind === "hazardous" ? 0xff3f72 : object.kind === "protected" ? 0x38e8ff : 0x2495b7;
+        trajectory = new THREE.Line(
+          new THREE.BufferGeometry(),
+          new THREE.LineBasicMaterial({
+            color,
+            transparent: true,
+            opacity: object.kind === "debris" ? 0.14 : 0.48,
+            depthWrite: false,
+          }),
+        );
+        trajectory.renderOrder = 5;
+        trajectoriesRef.current.set(object.object_id, trajectory);
+        scene.add(trajectory);
+      }
+      const position = marker.group.position.clone();
+      const velocity = new THREE.Vector3(...track.estimated_state.velocity_km_s);
+      const trajectoryPoints: THREE.Vector3[] = [];
+      if (object.kind === "hazardous") {
+        const start = position.clone().addScaledVector(velocity, -420 * scale);
+        const end = position.clone().addScaledVector(velocity, 420 * scale);
+        for (let point = 0; point <= 40; point += 1) trajectoryPoints.push(start.clone().lerp(end, point / 40));
+      } else {
+        const radius = Math.max(GLOBE_RADIUS * 1.05, position.length());
+        const radial = position.clone().normalize();
+        const normal = position.clone().cross(velocity).normalize();
+        const tangent = normal.lengthSq() > 0.1 ? normal.clone().cross(radial).normalize() : new THREE.Vector3(0, 1, 0);
+        for (let point = 0; point <= 96; point += 1) {
+          const angle = point / 96 * Math.PI * 2;
+          trajectoryPoints.push(radial.clone().multiplyScalar(Math.cos(angle) * radius).addScaledVector(tangent, Math.sin(angle) * radius));
+        }
+      }
+      trajectory.geometry.dispose();
+      trajectory.geometry = new THREE.BufferGeometry().setFromPoints(trajectoryPoints);
       const selected = object.object_id === selectedId;
       marker.ring.visible = selected;
       marker.uncertainty.visible = selected;
@@ -335,6 +372,8 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
       const haloSize = marker.baseHalo * (selected ? 1.18 : 1);
       marker.halo.scale.set(haloSize, haloSize, 1);
     }
+    const visibleObjectIds = new Set(objects.map((object) => object.object_id));
+    for (const [objectId, trajectory] of trajectoriesRef.current) trajectory.visible = visibleObjectIds.has(objectId);
     const overlays = overlaysRef.current;
     if (overlays) {
       overlays.measurement.visible = Boolean(evaluationOverlay);
@@ -375,7 +414,7 @@ export function GlobeScene({ objects, tracks, selectedId, evaluationOverlay, foc
         focus.missLine.computeLineDistances();
         const midpoint = protectedTca.clone().add(debrisTca).multiplyScalar(0.5);
         focus.tcaMarker.position.copy(midpoint);
-        cameraTargetRef.current.copy(midpoint).multiplyScalar(0.3);
+        cameraTargetRef.current.copy(midpoint).multiplyScalar(0.12);
       } else {
         cameraTargetRef.current.set(0, 0, 0);
       }

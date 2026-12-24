@@ -4,12 +4,14 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { AlertRail, RiskEvidencePanel } from "./conjunction-alerts";
 import { MissionEvidencePanel } from "./mission-evidence";
+import { MissionTimeline } from "./mission-timeline";
 import {
   acknowledgeConjunction,
   controlLink,
   controlScenario,
   getConjunctionConfig,
   getConjunctionDetail,
+  getConjunctionHistory,
   getEvaluation,
   getLinkEvents,
   getMissionEvidence,
@@ -18,6 +20,7 @@ import {
   type CommunicationEvent,
   type ConjunctionConfig,
   type ConjunctionDetail,
+  type ConjunctionHistory,
   type ConjunctionSummary,
   type EvaluationSnapshot,
   type LinkMode,
@@ -98,6 +101,7 @@ export function MissionControl() {
   const [missionEvidence, setMissionEvidence] = useState<MissionEvidence | null>(null);
   const [conjunctionConfig, setConjunctionConfig] = useState<ConjunctionConfig | null>(null);
   const [conjunctionDetail, setConjunctionDetail] = useState<ConjunctionDetail | null>(null);
+  const [conjunctionHistory, setConjunctionHistory] = useState<ConjunctionHistory | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const pollingController = useRef<AbortController | null>(null);
   const controlController = useRef<AbortController | null>(null);
@@ -197,14 +201,21 @@ export function MissionControl() {
   useEffect(() => {
     if (!activeEventId) {
       setConjunctionDetail(null);
+      setConjunctionHistory(null);
       return;
     }
     let mounted = true;
     const controller = new AbortController();
     async function pollDetail() {
       try {
-        const detail = await getConjunctionDetail(activeEventId!, controller.signal);
-        if (mounted) setConjunctionDetail(detail);
+        const [detail, history] = await Promise.all([
+          getConjunctionDetail(activeEventId!, controller.signal),
+          getConjunctionHistory(activeEventId!, controller.signal),
+        ]);
+        if (mounted) {
+          setConjunctionDetail(detail);
+          setConjunctionHistory(history);
+        }
       } catch {
         // Keep the last valid pair evidence visible while the API reconnects.
       }
@@ -243,6 +254,7 @@ export function MissionControl() {
       if (label === "reset") {
         setSelectedEventId(null);
         setConjunctionDetail(null);
+        setConjunctionHistory(null);
       }
       try {
         setEvents(await getLinkEvents(controller.signal));
@@ -288,6 +300,7 @@ export function MissionControl() {
       setSelectedId("SAT-01");
       setSelectedEventId(null);
       setConjunctionDetail(null);
+      setConjunctionHistory(null);
       setMissionEvidence(null);
       setEvaluation(null);
       setPresenter({ active: true, paused: false, phase: 0 });
@@ -390,6 +403,10 @@ export function MissionControl() {
   }
 
   const objects = snapshot?.scenario.objects ?? EMPTY_OBJECTS;
+  const objectPriority = { protected: 0, hazardous: 1, debris: 2 } as const;
+  const orderedObjects = [...objects].sort((left, right) =>
+    objectPriority[left.kind] - objectPriority[right.kind] || left.object_id.localeCompare(right.object_id)
+  );
   const observations = snapshot?.observations ?? EMPTY_OBSERVATIONS;
   const tracks = snapshot?.tracks ?? EMPTY_TRACKS;
   const selectedObject = objects.find((object) => object.object_id === selectedId);
@@ -417,64 +434,49 @@ export function MissionControl() {
     : undefined;
 
   return (
-    <main className={`mission-shell min-h-screen ${criticalPulse ? "first-critical" : ""}`}>
+    <main className={`mission-shell min-h-screen ${presenter.active ? "presenter-active" : ""} ${criticalPulse ? "first-critical" : ""}`}>
       <a className="skip-link" href="#mission-controls">Skip to mission controls</a>
-      <header className="top-bar">
+      <header className="top-bar" id="mission-controls" tabIndex={-1} aria-label="Scenario clock and controls">
         <div className="brand">
           <svg className="brand-mark" viewBox="0 0 50 50" fill="none" aria-hidden="true">
             <ellipse cx="24" cy="25" rx="21" ry="9" transform="rotate(-35 24 25)" stroke="currentColor" strokeWidth="1.5" />
             <path d="M10 33C12 14 20 4 31 9c7 3 8 12 5 20" stroke="currentColor" strokeWidth="1.5" />
             <circle cx="42" cy="13" r="3" fill="currentColor" />
           </svg>
-          <span className="brand-divider" />
           <span>ORBITAL SENTINEL</span>
         </div>
-        <div className="header-status">
-          <span className={`live-badge ${connected ? "is-connected" : ""}`}>
-            <span className="status-dot" />{connected ? "LIVE" : "OFFLINE"}
-          </span>
-          <span className="header-clock">PS-02 / MISSION CONTROL</span>
+        <div className="command-readouts">
+          <div><span>SCENARIO</span><strong>SILENT SHARD</strong></div>
+          <div className="command-clock"><span>SCENARIO TIME</span><strong>{formatUtc(snapshot?.clock.scenario_time_utc)}</strong></div>
+          <span className={`live-badge ${connected ? "is-connected" : ""}`}><span className="status-dot" />{connected ? "LIVE" : "OFFLINE"}</span>
+          <span className={`link-badge link-${linkState.toLowerCase()}`}><i />LINK {linkState}</span>
         </div>
-      </header>
-
-      <section className="scenario-strip" id="mission-controls" tabIndex={-1} aria-label="Scenario clock and controls">
-        <div className="scenario-identity">
-          <span className="strip-label">SCENARIO</span>
-          <strong>SILENT SHARD</strong>
-          <span className={`run-state ${running ? "running" : "paused"}`}>
-            {running ? "RUNNING" : "PAUSED"}
-          </span>
-        </div>
-        <div className="scenario-readouts">
-          <div><span className="strip-label">SCENARIO TIME</span><strong className="scenario-time">{formatUtc(snapshot?.clock.scenario_time_utc)}</strong></div>
-          <div><span className="strip-label">SPEED</span><strong>{snapshot ? `${snapshot.clock.speed}×` : "—"}</strong></div>
-        </div>
-        <div className="scenario-controls">
-          <button type="button" onClick={() => void runControl("start")} disabled={!operatorAuthorized || !snapshot || running || busy !== null || presenter.active}>Start</button>
-          <button type="button" onClick={() => void runControl("pause")} disabled={!operatorAuthorized || !snapshot || !running || busy !== null || presenter.active}>Pause</button>
-          <button type="button" onClick={() => void runControl("reset")} disabled={!operatorAuthorized || !snapshot || busy !== null || presenter.active}>Reset</button>
-        </div>
-      </section>
-
-      <section className="presenter-panel" aria-label="Presenter mode">
-        <div className="presenter-heading"><span>PRESENTER MODE</span><strong aria-live="polite">{presenter.active ? presenterPhases[presenter.phase].name : "READY"}</strong></div>
-        {cuesEnabled ? <p className="presenter-cue">{presenter.active ? presenterPhases[presenter.phase].cue : "One click resets the seeded scenario and starts a guided replay."}</p> : null}
-        {!operatorAuthorized ? <form className="operator-form" onSubmit={(event) => void unlockControls(event)}>
-          <label htmlFor="operator-token">Operator token</label>
-          <input id="operator-token" type="password" autoComplete="off" value={operatorToken} onChange={(event) => setOperatorToken(event.target.value)} required aria-describedby={operatorError ? "operator-error" : undefined} />
-          <button type="submit" disabled={operatorBusy}>Unlock controls</button>
-          {operatorError ? <span id="operator-error" role="alert">{operatorError}</span> : null}
-        </form> : <button type="button" className="operator-lock" onClick={() => void lockControls()}>Lock controls</button>}
-        <div className="presenter-actions">
+        <div className="header-actions">
+          <div className="scenario-controls" aria-label="Scenario controls">
+            <button type="button" onClick={() => void runControl("start")} disabled={!operatorAuthorized || !snapshot || running || busy !== null || presenter.active}>Start</button>
+            <button type="button" onClick={() => void runControl("pause")} disabled={!operatorAuthorized || !snapshot || !running || busy !== null || presenter.active}>Pause</button>
+            <button type="button" onClick={() => void runControl("reset")} disabled={!operatorAuthorized || !snapshot || busy !== null || presenter.active}>Reset</button>
+          </div>
           {!presenter.active ? <button type="button" onClick={() => void startPresenter()} disabled={!operatorAuthorized || !snapshot || busy !== null || !connected}>Run demo</button> : <>
             <button type="button" onClick={() => void pausePresenter()} disabled={presenter.paused || busy !== null || !connected}>Pause demo</button>
             <button type="button" onClick={() => void resumePresenter()} disabled={!presenter.paused || presenter.phase === 6 || busy !== null || !connected}>Resume</button>
             <button type="button" onClick={() => void startPresenter()} disabled={busy !== null || !connected}>Restart</button>
             <button type="button" onClick={() => void exitPresenter()} disabled={busy !== null}>Exit</button>
           </>}
-          <button type="button" aria-pressed={cuesEnabled} onClick={() => setCuesEnabled(!cuesEnabled)}>Cues {cuesEnabled ? "on" : "off"}</button>
-          <button type="button" aria-pressed={!muted} onClick={toggleMute}>{muted ? "Sound muted" : "Sound on"}</button>
+          <button type="button" className="icon-control" aria-label={muted ? "Enable presenter sound" : "Mute presenter sound"} aria-pressed={!muted} onClick={toggleMute}>{muted ? "SOUND OFF" : "SOUND ON"}</button>
         </div>
+      </header>
+
+      <section className="presenter-panel" aria-label="Presenter mode">
+        <div className="presenter-heading"><span>PRESENTER MODE</span><strong aria-live="polite">{presenter.active ? presenterPhases[presenter.phase].name : running ? "MANUAL RUN" : "READY"}</strong></div>
+        {cuesEnabled ? <p className="presenter-cue">{presenter.active ? presenterPhases[presenter.phase].cue : "Deterministic replay · acquisition → outage → recovery → Critical evidence hold"}</p> : null}
+        {!operatorAuthorized ? <form className="operator-form" onSubmit={(event) => void unlockControls(event)}>
+          <label htmlFor="operator-token">OPERATOR ACCESS</label>
+          <input id="operator-token" type="password" autoComplete="off" placeholder="Enter control token" value={operatorToken} onChange={(event) => setOperatorToken(event.target.value)} required aria-describedby={operatorError ? "operator-error" : undefined} />
+          <button type="submit" disabled={operatorBusy}>Unlock</button>
+          {operatorError ? <span id="operator-error" role="alert">{operatorError}</span> : null}
+        </form> : <button type="button" className="operator-lock" onClick={() => void lockControls()}>Operator unlocked · Lock</button>}
+        <button type="button" className="cue-toggle" aria-pressed={cuesEnabled} onClick={() => setCuesEnabled(!cuesEnabled)}>CUES {cuesEnabled ? "ON" : "OFF"}</button>
       </section>
       {connectionState !== "live" ? <div className={`connection-banner state-${connectionState}`} role="status" aria-live="polite">
         <strong>{connectionState === "loading" ? "LOADING GROUND SNAPSHOT" : connectionState === "disconnected" ? "API DISCONNECTED · LAST VALID SNAPSHOT HELD" : "API ERROR · RETRYING"}</strong>
@@ -486,11 +488,11 @@ export function MissionControl() {
         <aside className="object-rail" aria-label="Scenario objects">
           <div className="rail-heading"><h2>OBJECTS</h2><span>{objects.length.toString().padStart(2, "0")}</span></div>
           <div className="object-list">
-            {objects.map((object) => (
+            {orderedObjects.map((object) => (
               <button
                 key={object.object_id}
                 type="button"
-                className={`object-row kind-${object.kind} ${selectedId === object.object_id ? "selected" : ""}`}
+                className={`object-row kind-${object.kind} ${object.kind !== "debris" ? "pinned" : ""} ${selectedId === object.object_id ? "selected" : ""}`}
                 aria-label={`Select ${object.name}, ${object.kind}`}
                 aria-pressed={selectedId === object.object_id}
                 onClick={() => setSelectedId(object.object_id)}
@@ -507,13 +509,6 @@ export function MissionControl() {
             <span><i className="legend-dot hazardous" />HAZARDOUS</span>
           </div>
         </aside>
-
-        <AlertRail
-          events={displayedConjunctions}
-          selectedEventId={activeEventId}
-          config={conjunctionConfig}
-          onSelect={selectConjunction}
-        />
 
         <div className="center-stack">
           <section className={`viewport ${stale || !connected ? "is-stale" : ""}`} data-stale={stale || !connected} data-marker-source="tracks" aria-label="3D Earth and estimated ground tracks">
@@ -558,7 +553,14 @@ export function MissionControl() {
           </section>
         </div>
 
-        <aside className={`telemetry-panel ${stale ? "is-stale" : ""} ${selectedConjunctionDetail ? "has-risk" : ""}`} aria-label="Selected object telemetry">
+        <aside className="command-sidebar" aria-label="Conjunction and telemetry command panel">
+          <AlertRail
+            events={displayedConjunctions}
+            selectedEventId={activeEventId}
+            config={conjunctionConfig}
+            onSelect={selectConjunction}
+          />
+          <div className={`telemetry-panel ${stale ? "is-stale" : ""} ${selectedConjunctionDetail ? "has-risk" : ""}`} aria-label="Selected object telemetry">
           {selectedConjunctionDetail ? (
             <RiskEvidencePanel
               detail={selectedConjunctionDetail}
@@ -617,8 +619,19 @@ export function MissionControl() {
             <h2>API STATUS</h2>
             <p className={`link-state ${connected ? "connected" : "offline"}`} aria-live="polite"><span className="status-dot" />{connected ? link?.state === "RECOVERING" ? "RESYNCHRONIZING" : "CONNECTED" : connectionState === "loading" ? "CONNECTING" : "DISCONNECTED"}</p>
           </section>
+          </div>
         </aside>
       </div>
+
+      <MissionTimeline
+        elapsed={snapshot?.clock.elapsed_sim_seconds ?? 0}
+        linkState={link?.state}
+        queueDepth={link?.queue_depth ?? 0}
+        evidence={missionEvidence}
+        history={conjunctionHistory}
+        epochUtc={snapshot?.scenario.epoch_utc}
+        conjunction={displayedConjunctions.find((event) => event.event_id === activeEventId) ?? displayedConjunctions[0]}
+      />
 
       <MissionEvidencePanel
         evidence={missionEvidence}

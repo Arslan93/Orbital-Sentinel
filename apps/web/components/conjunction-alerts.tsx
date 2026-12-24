@@ -43,7 +43,7 @@ export function AlertRail({
             onClick={() => onSelect(event)}
             data-event-id={event.event_id}
           >
-            <span className="alert-card-top"><strong>{event.band}</strong><small>{event.state}</small></span>
+            <span className="alert-card-top"><strong>{selectedEventId === event.event_id ? "ACTIVE PAIR" : event.band}</strong><small>{event.band} · {event.state}</small></span>
             <span className="alert-pair">{event.protected_id} <i>↔</i> {event.debris_id}</span>
             <span className="alert-card-bottom">
               <span>MISS {event.miss_distance_km.toFixed(1)} KM</span>
@@ -102,6 +102,36 @@ function RelativeDistanceChart({ detail }: { detail: ConjunctionDetail }) {
   );
 }
 
+function RelativeEncounterChart({ detail }: { detail: ConjunctionDetail }) {
+  const [rx, ry] = detail.evidence.relative_position_km;
+  const [vx, vy] = detail.evidence.relative_velocity_km_s;
+  const magnitude = Math.max(1, Math.hypot(rx, ry));
+  const velocityMagnitude = Math.max(0.0001, Math.hypot(vx, vy));
+  const shardX = 80 + 47 * rx / magnitude;
+  const shardY = 48 - 27 * ry / magnitude;
+  const vectorX = 23 * vx / velocityMagnitude;
+  const vectorY = -16 * vy / velocityMagnitude;
+  return (
+    <div className="encounter-chart" aria-label="Relative encounter geometry in the SAT-01 frame">
+      <div className="distance-chart-head"><span>RELATIVE ENCOUNTER</span><strong>SAT-01 FRAME</strong></div>
+      <svg viewBox="0 0 160 92" role="img" aria-label="SAT-01 at the origin and SHARD-09 relative trajectory toward closest approach">
+        <defs>
+          <marker id="encounter-arrow" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#ff3f72" /></marker>
+        </defs>
+        <path d="M10 48H150M80 10V84" className="encounter-grid-axis" />
+        <circle cx="80" cy="48" r="24" className="encounter-corridor" />
+        <circle cx="80" cy="48" r="4.5" className="encounter-satellite" />
+        <text x="86" y="43">SAT-01</text>
+        <circle cx={shardX} cy={shardY} r="4.5" className="encounter-shard" />
+        <path d={`M${shardX.toFixed(1)} ${shardY.toFixed(1)}L${(shardX + vectorX).toFixed(1)} ${(shardY + vectorY).toFixed(1)}`} className="encounter-vector" markerEnd="url(#encounter-arrow)" />
+        <text x={Math.min(118, shardX + 6)} y={Math.max(13, shardY - 7)}>SHARD-09</text>
+        <circle cx="80" cy="48" r="2" className="encounter-tca" />
+      </svg>
+      <div className="encounter-legend"><span><i className="cyan" />PROTECTED</span><span><i className="magenta" />RELATIVE TRAJECTORY</span><span><i className="dashed" />UNCERTAINTY</span></div>
+    </div>
+  );
+}
+
 export function RiskEvidencePanel({
   detail,
   evaluation,
@@ -118,49 +148,34 @@ export function RiskEvidencePanel({
     summary.state !== "CLEARED" && summary.state !== "PASSED";
   return (
     <section className={`risk-evidence band-${summary.band.toLowerCase()}`} aria-label="Selected conjunction risk evidence">
-      <div className="risk-heading"><span>CONJUNCTION / EVIDENCE</span><strong>{summary.band}</strong></div>
+      <div className="risk-heading"><span>CONJUNCTION EVIDENCE</span><small>{summary.state}</small></div>
+      <div className="risk-band"><strong>{summary.band}</strong></div>
       <div className="risk-pair">{summary.protected_id} <span>↔</span> {summary.debris_id}</div>
-      <div className="risk-state-line"><span>{summary.state}</span><span>{summary.stale ? "STALE INPUT" : "CURRENT TRACK INPUT"}</span></div>
+      <div className="risk-state-line"><span>REVISION {summary.revision_count.toString().padStart(2, "0")}</span><span>{summary.stale ? "STALE INPUT" : "CURRENT TRACK INPUT"}</span></div>
       <p className="risk-disclaimer">DEMONSTRATION RISK BAND · NO OPERATIONAL COLLISION PROBABILITY</p>
       <div className="risk-numbers">
-        <div><span>TCA (UTC)</span><strong>{utc(summary.tca_utc)}</strong></div>
-        <div><span>DETECTION LEAD</span><strong>{summary.first_detection_lead_time_sim_s.toFixed(1)} SIM S</strong></div>
-        <div><span>MISS DISTANCE</span><strong>{summary.miss_distance_km.toFixed(2)} KM</strong></div>
-        <div><span>RELATIVE SPEED</span><strong>{summary.relative_speed_km_s.toFixed(4)} KM/S</strong></div>
-        <div><span>COMBINED POSITION σ</span><strong>{summary.combined_position_sigma_km.toFixed(2)} KM</strong></div>
+        <div><span>TCA COUNTDOWN</span><strong>+{summary.seconds_to_tca.toFixed(0)} SIM S</strong></div>
+        <div><span>NOMINAL MISS</span><strong>{summary.miss_distance_km.toFixed(2)} KM</strong></div>
         <div><span>GUARDED MISS</span><strong>{summary.guarded_miss_distance_km.toFixed(2)} KM</strong></div>
-        <div><span>NORMALIZED MISS</span><strong>{summary.normalized_miss_distance.toFixed(1)} σ</strong></div>
-        <div><span>MAX DATA AGE</span><strong>{summary.max_track_age_sim_s.toFixed(0)} SIM S</strong></div>
+        <div><span>COMBINED POSITION σ</span><strong>{summary.combined_position_sigma_km.toFixed(2)} KM</strong></div>
       </div>
-      {detail.size_estimate?.evidence_count ? (
-        <div className="risk-size">
-          <strong>DEBRIS SIZE · {detail.size_estimate.diameter_min_m.toFixed(2)}–{detail.size_estimate.diameter_max_m.toFixed(2)} M</strong>
-          <span>{detail.size_estimate.evidence_count} delivered optical samples · reflectivity {detail.size_estimate.reflectivity_min.toFixed(1)}–{detail.size_estimate.reflectivity_max.toFixed(1)} · signal ±{detail.size_estimate.signal_sigma_multiplier}σ · range ±{detail.size_estimate.range_sigma_multiplier}σ{detail.size_estimate.stale ? " · STALE" : ""}</span>
+      <RelativeEncounterChart detail={detail} />
+      <details className="risk-technical">
+        <summary>TECHNICAL EVIDENCE</summary>
+        <div className="risk-technical-grid">
+          <div><span>TCA UTC</span><strong>{utc(summary.tca_utc)}</strong></div>
+          <div><span>DETECTION LEAD</span><strong>{summary.first_detection_lead_time_sim_s.toFixed(1)} SIM S</strong></div>
+          <div><span>RELATIVE SPEED</span><strong>{summary.relative_speed_km_s.toFixed(4)} KM/S</strong></div>
+          <div><span>NORMALIZED MISS</span><strong>{summary.normalized_miss_distance.toFixed(1)} σ</strong></div>
         </div>
-      ) : null}
-      <RelativeDistanceChart detail={detail} />
-      <div className="risk-reasons">
-        <strong>WHY THIS BAND</strong>
-        {evidence.reasons.map((reason) => <p key={reason}>{reason}</p>)}
-      </div>
-      <div className="risk-config">
-        THRESHOLDS: BROAD ≤{config.screen_distance_km.toFixed(0)} KM · WARNING ≤{config.medium_guarded_miss_km.toFixed(0)} KM · HIGH ≤{config.high_guarded_miss_km.toFixed(0)} KM / {config.high_lead_sim_s.toFixed(0)} S · CRITICAL ≤{config.critical_guarded_miss_km.toFixed(0)} KM / {config.critical_lead_sim_s.toFixed(0)} S · GUARD ≤{config.max_uncertainty_allowance_km.toFixed(0)} KM
-      </div>
-      {evaluation ? (
-        <div className="risk-evaluation">
-          <strong>EVALUATION ONLY</strong>
-          {evaluation.truth_minimum_at_horizon_boundary ? (
-            <p>True minimum is at the {config.horizon_sim_s.toFixed(0)} s horizon boundary; TCA and miss errors are censored.</p>
-          ) : (
-            <>
-              <p>TRUE TCA {utc(evaluation.truth_minimum_at_utc)}</p>
-              <p>TCA ERROR {evaluation.tca_error_sim_s?.toFixed(1)} S · MISS ERROR {evaluation.miss_distance_error_km?.toFixed(2)} KM</p>
-              <p>TRUE DETECTION LEAD {evaluation.truth_detection_lead_time_sim_s?.toFixed(1)} S</p>
-            </>
-          )}
-          <p>TRUTH MINIMUM IN HORIZON {evaluation.truth_minimum_distance_km.toFixed(2)} KM</p>
-        </div>
-      ) : null}
+        {detail.size_estimate?.evidence_count ? (
+          <div className="risk-size"><strong>DEBRIS SIZE · {detail.size_estimate.diameter_min_m.toFixed(2)}–{detail.size_estimate.diameter_max_m.toFixed(2)} M</strong><span>{detail.size_estimate.evidence_count} delivered optical samples · reflectivity {detail.size_estimate.reflectivity_min.toFixed(1)}–{detail.size_estimate.reflectivity_max.toFixed(1)}{detail.size_estimate.stale ? " · STALE" : ""}</span></div>
+        ) : null}
+        <RelativeDistanceChart detail={detail} />
+        <div className="risk-reasons"><strong>WHY THIS BAND</strong>{evidence.reasons.map((reason) => <p key={reason}>{reason}</p>)}</div>
+        <div className="risk-config">THRESHOLDS: BROAD ≤{config.screen_distance_km.toFixed(0)} KM · WARNING ≤{config.medium_guarded_miss_km.toFixed(0)} KM · HIGH ≤{config.high_guarded_miss_km.toFixed(0)} KM / {config.high_lead_sim_s.toFixed(0)} S · CRITICAL ≤{config.critical_guarded_miss_km.toFixed(0)} KM / {config.critical_lead_sim_s.toFixed(0)} S · GUARD ≤{config.max_uncertainty_allowance_km.toFixed(0)} KM</div>
+        {evaluation ? <div className="risk-evaluation"><strong>EVALUATION ONLY</strong>{evaluation.truth_minimum_at_horizon_boundary ? <p>True minimum is at the horizon boundary; errors are censored.</p> : <><p>TRUE TCA {utc(evaluation.truth_minimum_at_utc)}</p><p>TCA ERROR {evaluation.tca_error_sim_s?.toFixed(1)} S · MISS ERROR {evaluation.miss_distance_error_km?.toFixed(2)} KM</p></>}<p>TRUTH MINIMUM {evaluation.truth_minimum_distance_km.toFixed(2)} KM</p></div> : null}
+      </details>
       <button type="button" className="acknowledge-button" disabled={!canAcknowledge || busy} onClick={onAcknowledge}>
         {summary.state === "ACKNOWLEDGED" ? "ACKNOWLEDGED" : "ACKNOWLEDGE ALERT"}
       </button>
